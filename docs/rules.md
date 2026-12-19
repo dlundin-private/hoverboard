@@ -114,4 +114,4 @@ Segment `k` ends at ring `splits[k]` (the last segment at the last ring) and sta
 - The terrain is drawn as 8×8 tiles so those outside the view are skipped; the view distance ahead is unchanged (fog at 360 m, about 14 s ahead at 90 km/h).
 - Building a world yields to the browser between stages (the frame loop pauses) and compiles shaders in the background, so the page never locks up for long. Polygons are filled row by row, not cell by cell.
 - Searches, OSM data, elevation tiles and shared worlds are cached in IndexedDB (30 days, a year, for good; 120 MB cap).
-
+- Physics: obstacles get a Rapier collider only within 70 m of the board (released beyond 95 m, refreshed every 8 m, and at once when the board is placed). Cut obstacles never come back until the world restarts. Berguvsgatan: 17 902 colliders -> about 600, physics step 3.4 ms -> 0.23 ms.

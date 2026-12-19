@@ -87,13 +87,49 @@ export function buildPhysics(W, terrain) {
   wall(x0 - 1, (z0 + z1) / 2, 1, (z1 - z0) / 2 + 2); wall(x1 + 1, (z0 + z1) / 2, 1, (z1 - z0) / 2 + 2);
   wall((x0 + x1) / 2, z0 - 1, (x1 - x0) / 2 + 2, 1); wall((x0 + x1) / 2, z1 + 1, (x1 - x0) / 2 + 2, 1);
 
-  for (const o of W.obs) addObstacle(o, W);
+  // Obstacles get a collider only near the board (see activateNear): a place can have 18 000 of them,
+  // and every collider costs time in each physics step even far away.
+  S.W = W; S.grid = new Map(); S.active = new Set(); S.actAt = { x: 1e9, z: 1e9 };
+  for (const o of W.obs) {
+    o._gone = false; o._col = null;
+    if (!o.h || o.t === 'bed') continue;
+    const bb = obsBox(o); if (!bb) continue; o._bb = bb;
+    for (let gj = Math.floor(bb[2] / CELL); gj <= Math.floor(bb[3] / CELL); gj++)
+      for (let gi = Math.floor(bb[0] / CELL); gi <= Math.floor(bb[1] / CELL); gi++) {
+        const k = gi + ',' + gj; let a = S.grid.get(k); if (!a) S.grid.set(k, (a = [])); a.push(o);
+      }
+  }
 
   // the board
   const bd = RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true).setAngularDamping(0.8).setCanSleep(false);
   S.body = world.createRigidBody(bd);
   S.col = null; S.shape = null;
 }
+
+const CELL = 32, ACT_R = 70, ACT_OUT = 95;   // grid cell, activation radius, release radius (m)
+function obsBox(o) {
+  if (o.x0 != null) return [o.x0, o.x1, o.z0, o.z1];
+  if (o.t === 'c') return [o.x - o.r, o.x + o.r, o.z - o.r, o.z + o.r];
+  const p = o.t === 'p' ? o.pts : null, v = o.t === 'r' ? o.verts : null;
+  let a = 1e9, b = -1e9, c = 1e9, d = -1e9;
+  if (p) for (let i = 0; i < p.length; i += 2) { a = Math.min(a, p[i]); b = Math.max(b, p[i]); c = Math.min(c, p[i + 1]); d = Math.max(d, p[i + 1]); }
+  if (v) for (let i = 0; i < v.length; i += 3) { a = Math.min(a, v[i]); b = Math.max(b, v[i]); c = Math.min(c, v[i + 2]); d = Math.max(d, v[i + 2]); }
+  return a < b ? [a, b, c, d] : null;
+}
+const boxDist = (bb, x, z) => Math.hypot(Math.max(bb[0] - x, 0, x - bb[1]), Math.max(bb[2] - z, 0, z - bb[3]));
+/** Creates colliders for obstacles within ACT_R of (x, z) and removes those beyond ACT_OUT. Cheap when the board has not moved 8 m. */
+export function activateNear(x, z, force) {
+  if (!S.grid || !S.world) return;
+  if (!force && Math.hypot(x - S.actAt.x, z - S.actAt.z) < 8) return;
+  S.actAt.x = x; S.actAt.z = z;
+  for (const o of S.active) if (o._gone || boxDist(o._bb, x, z) > ACT_OUT) { dropCollider(o); S.active.delete(o); }
+  const g0 = Math.floor((x - ACT_R) / CELL), g1 = Math.floor((x + ACT_R) / CELL), h0 = Math.floor((z - ACT_R) / CELL), h1 = Math.floor((z + ACT_R) / CELL);
+  for (let gj = h0; gj <= h1; gj++) for (let gi = g0; gi <= g1; gi++) {
+    const a = S.grid.get(gi + ',' + gj); if (!a) continue;
+    for (const o of a) if (!o._col && !o._gone && boxDist(o._bb, x, z) <= ACT_R) { addObstacle(o, S.W); if (o._col) S.active.add(o); }
+  }
+}
+function dropCollider(o) { if (o._col && S.world) { S.cutMap.delete(o._col.handle); S.world.removeCollider(o._col, false); o._col = null; } }
 
 function baseY(o, W) { return W.heightAt ? W.heightAt(o.cx ?? o.x ?? (o.x0 + o.x1) / 2, o.cz ?? o.z ?? (o.z0 + o.z1) / 2) : 0; }
 
@@ -149,7 +185,9 @@ export function groundAt(x, z) {
 
 /** Removes a cut obstacle from the physics. */
 export function removeObstacle(o) {
+  o._gone = true;
   if (o._col && S.world) { S.cutMap.delete(o._col.handle); S.world.removeCollider(o._col, true); o._col = null; }
+  if (S.active) S.active.delete(o);
 }
 
 // ---------- the board
@@ -167,6 +205,7 @@ export function placeBoard(x, z, h, shape, gy = 0) {
     const cx = shape.hw * 0.85, cz = shape.hl * 0.8;
     S.corners = [[cx, cz], [-cx, cz], [cx, -cz], [-cx, -cz]].map(([x, z]) => new THREE.Vector3(x, 0, z));
   }
+  activateNear(x, z, true);
   // stand on the ground's slope, not level, so no corner starts buried on a steep hill
   _q.setFromAxisAngle(UP, h);
   let nx = 0, ny = 1, nz = 0;
@@ -191,6 +230,7 @@ export function setPlanarVel(vx, vz) {
 export function stepBoard(dt, ctl, out) {
   const b = S.body, world = S.world;
   const t = b.translation(), rq = b.rotation(), lv = b.linvel(), av = b.angvel();
+  activateNear(t.x, t.z);
   _q.set(rq.x, rq.y, rq.z, rq.w);
   _up.set(0, 1, 0).applyQuaternion(_q); _fwd.set(0, 0, 1).applyQuaternion(_q);
   _v.set(lv.x, lv.y, lv.z); _w.set(av.x, av.y, av.z);
