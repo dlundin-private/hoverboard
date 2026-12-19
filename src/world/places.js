@@ -3,6 +3,8 @@
 // the browser sends the page address as Referer. The result is stored locally so that
 // the same place is not fetched again.
 
+import { cached } from '../net/cache.js';
+
 const NOMINATIM = 'https://nominatim.openstreetmap.org/search';
 // The main server first (answers quickly with 502 when it is full), then mirrors.
 const OVERPASS = [
@@ -16,9 +18,12 @@ const TERRARIUM = (z, x, y) => `https://s3.amazonaws.com/elevation-tiles-prod/te
 /** Searches for places. Returns [{name, lat, lon}] */
 export async function searchPlace(q) {
   const u = `${NOMINATIM}?format=jsonv2&limit=6&accept-language=sv&q=${encodeURIComponent(q)}`;
-  const r = await fetch(u);
-  if (!r.ok) throw new Error('Sökningen svarade inte');
-  const a = await r.json();
+  // searches are kept for 30 days (Nominatim asks clients to cache)
+  const a = await cached('nom:' + q.trim().toLowerCase(), 30, async () => {
+    const r = await fetch(u);
+    if (!r.ok) throw new Error('Sökningen svarade inte');
+    return r.json();
+  });
   return a.map((p) => ({ name: p.display_name, short: p.name || p.display_name.split(',')[0], lat: +p.lat, lon: +p.lon }));
 }
 
@@ -51,6 +56,11 @@ export async function fetchOSM(lat, lon, half, onStatus) {
 );
 (._;>;);
 out body;`;
+  // map data is kept for 30 days: the same place is then built without asking Overpass again
+  return cached('osm:v1:' + bb, 30, () => fetchOverpass(q, [s, w, n, e], onStatus));
+}
+
+async function fetchOverpass(q, bounds, onStatus) {
   // The servers are often full: try them all, then wait longer and longer (2, 4, 8, 16 s) and try again.
   let last = null;
   for (let round = 0; round < 4; round++) {
@@ -67,7 +77,7 @@ out body;`;
         if (!r.ok) { last = new Error(r.status === 429 ? 'för många hämtningar just nu, vänta en minut' : 'kartservern svarade ' + r.status); continue; }
         const txt = await r.text();
         if (!/<osm[\s>]/.test(txt)) { last = new Error('Kartservern gav ett felmeddelande'); continue; }
-        return { txt, bounds: [s, w, n, e] };
+        return { txt, bounds };
       } catch (e) { last = e; }
     }
   }
@@ -81,9 +91,13 @@ async function tile(z, x, y) {
   const k = `${z}/${x}/${y}`;
   if (tileCache.has(k)) return tileCache.get(k);
   const p = (async () => {
-    const r = await fetch(TERRARIUM(z, x, y));
-    if (!r.ok) throw new Error('Höjdrutan saknas');
-    const bmp = await createImageBitmap(await r.blob());
+    // the PNG tiles are kept for a year: elevation does not change
+    const buf = await cached('ter:' + k, 365, async () => {
+      const r = await fetch(TERRARIUM(z, x, y));
+      if (!r.ok) throw new Error('Höjdrutan saknas');
+      return r.arrayBuffer();
+    });
+    const bmp = await createImageBitmap(new Blob([buf], { type: 'image/png' }));
     const c = new OffscreenCanvas(256, 256), g = c.getContext('2d');
     g.drawImage(bmp, 0, 0);
     const d = g.getImageData(0, 0, 256, 256).data, h = new Float32Array(256 * 256);

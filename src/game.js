@@ -13,6 +13,7 @@ import { GrassField, CELL as GCELL, MAX_H as GMAX } from './world/grassfield.js'
 import { initMinimap, setMapWorld, showMinimap, drawMinimap, mapLayer } from './ui/minimap.js';
 import { openEditor } from './ui/editor.js';
 import * as Perf from './dev/perf.js';
+import { cached } from './net/cache.js';
 import { lodPair, lodUpdate, lodReset } from './world/lod.js';
 await Phys.initPhysics();
 const $=id=>document.getElementById(id);
@@ -1427,7 +1428,8 @@ async function loadWorldData(id){
   let meta=allWorlds().find(w=>w.id===id);
   if((!meta||!meta.asset)&&Net.db){try{const s=await Net.db.doc('worlds/'+id).get();if(s.exists)meta=cleanWorld(id,s.data())}catch(e){}}
   if(!meta||!meta.asset)return null;
-  try{const r=await fetch('/_blob/'+meta.asset);if(!r.ok)return null;const d=await r.json();worldCache.set(id,d);return d}catch(e){return null}
+  // shared worlds never change once uploaded: keep them
+  try{const d=await cached('blob:'+meta.asset,0,async()=>{const r=await fetch('/_blob/'+meta.asset);if(!r.ok)throw new Error('blob');return r.json()});worldCache.set(id,d);return d}catch(e){return null}
 }
 function cleanTrack(id,d){
   if(!d||typeof d!=='object')return null;
