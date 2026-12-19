@@ -7,7 +7,8 @@ import { buildHouses, facadeMaterial } from './world/buildings.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createRider } from './board/rider.js';
 import { GrassField, CELL as GCELL, MAX_H as GMAX } from './world/grassfield.js';
-import { initMinimap, setMapWorld, showMinimap, drawMinimap } from './ui/minimap.js';
+import { initMinimap, setMapWorld, showMinimap, drawMinimap, mapLayer } from './ui/minimap.js';
+import { openEditor } from './ui/editor.js';
 await Phys.initPhysics();
 const $=id=>document.getElementById(id);
 const clamp=(v,a,b)=>v<a?a:v>b?b:v;
@@ -1347,7 +1348,8 @@ function renderTracks(){
     b.appendChild(r);b.onclick=()=>openDetail(tr.id);list.appendChild(b);
   }
   if(!ts.length)list.appendChild(mkE('p','help','Spela in en bana genom att köra runt och sätta ut ringar, eller spara kvarterets föreslagna bana.'));
-  $('bRec').disabled=$('bSuggest').disabled=!Net.canWrite||(Net.mode==='shared'&&!Net.me);
+  $('bRec').disabled=$('bSuggest').disabled=$('bDraw').disabled=!Net.canWrite||(Net.mode==='shared'&&!Net.me);
+  $('bGps').classList.toggle('hidden',!geoFrame());
   $('nameWrap').classList.toggle('hidden',Net.mode!=='shared');if(document.activeElement!==$('myName'))$('myName').value=Net.names[Net.me]||'';
   // the most played tracks everywhere: ride here, or travel to the place
   const pop=$('popList');pop.innerHTML='';$('popHead').classList.toggle('hidden',!(Net.mode==='shared'&&Net.popular.length));
@@ -1384,6 +1386,17 @@ function renderDetail(){
 function boardRow(rank,r){
   const li=mkE('li',r.uid===Net.me?'me':null);li.appendChild(mkE('span','rk',String(rank)));li.appendChild(mkE('span','nm',nameOf(r.uid)));
   li.appendChild(mkE('span','eg',r.edge==='laser'?'Laser':'Rakblad'));li.appendChild(mkE('b',null,fmt(r.t)));return li;
+}
+
+// ---------- track editor: draw on the map, or walk the real place with GPS
+function openTrackEditor(gps){
+  const map=mapLayer(),g=geoFrame();
+  if(!map){toast('Kartan är inte klar än');return}
+  if(gps&&!g){toast('Gå och sätt ut fungerar på riktiga platser',true);return}
+  clearRec();showOnly(null);
+  openEditor({map,bounds:{minX:W.minX,maxX:W.maxX,minZ:W.minZ,maxZ:W.maxZ},mode:gps?'gps':'map',toXZ:g&&g.toXZ,toast:t=>toast(t,true),
+    onCancel:()=>openTracks(),
+    onDone:tr=>{rec={world:W.seed,worldLabel:String(W.label||'').slice(0,60),start:tr.start,rings:tr.rings,splits:tr.splits,meshes:[]};openSave(false)}});
 }
 
 // ---------- course recording
@@ -1570,7 +1583,7 @@ $('bRace').onclick=openTracks;$('bQuick').onclick=()=>startGame('race');
 $('myName').addEventListener('change',()=>{const v=$('myName').value.trim().slice(0,24);if(Net.mode!=='shared'||!v)return;Net.names[Net.me]=v;Backend.setName(v).then(()=>toast('Namnet är sparat')).catch(()=>toast('Namnet kunde inte sparas',true))});$('bFree').onclick=()=>startGame('free');$('bGarage').onclick=openGarage;$('gDone').onclick=showMenu;
 $('bAgain').onclick=()=>startGame(mode,curTrack);$('bMenu2').onclick=showMenu;$('bMenu').onclick=()=>{if(curTrack||state==='rec')openTracks();else showMenu()};
 $('bBoard').onclick=()=>{if(curTrack)openDetail(curTrack.id)};
-$('bTracks').onclick=openTracks;$('tClose').onclick=showMenu;$('bRec').onclick=startRecording;$('bSuggest').onclick=suggestTrack;
+$('bTracks').onclick=openTracks;$('bDraw').onclick=()=>openTrackEditor(false);$('bGps').onclick=()=>openTrackEditor(true);$('tClose').onclick=showMenu;$('bRec').onclick=startRecording;$('bSuggest').onclick=suggestTrack;
 $('dBack').onclick=openTracks;$('dRun').onclick=()=>{const tr=Net.tracks.find(t=>t.id===detailId);if(tr)startGame('race',tr)};
 $('dDel').onclick=()=>{if(!delArm){delArm=true;renderDetail();return}const id=detailId;delArm=false;deleteTrack(id);openTracks()};
 $('rRing').onclick=recRing;$('rSplit').onclick=recSplit;$('rUndo').onclick=recUndo;$('rDone').onclick=recDone;

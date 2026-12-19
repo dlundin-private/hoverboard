@@ -16,7 +16,8 @@
 
 ## Backend (decided: Supabase free plan)
 Done: shared tracks per area (lat/lon), three generated tracks per real place, track picker sorted by plays in 21 days, runs, per-track leaderboards, globally most played tracks.
-Next: map editor and AR mode (walk with the phone and drop checkpoints), captcha for anonymous sign-ins, moderation UI for admins.
+Done too: track editor on the map, and a GPS mode (walk the real place, drop the start and rings where you stand).
+Next: a camera-based AR view (WebXR is not available in Safari on iPhone), captcha for anonymous sign-ins, moderation UI for admins.
 
 ## Original backend notes
 The prototype stored shared data in claude.ai's built-in database; outside claude.ai the game runs in local mode (localStorage), which already works.

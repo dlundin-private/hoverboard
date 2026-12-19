@@ -33,7 +33,7 @@ The original prototype is `docs/prototyp/hoverklipp.html`: a single ~1,700-line 
 - `src/physics/rapier.js` physics (board, hover springs, cutting by contact, loose bodies, terrain heightfield).
 - `src/board/rider.js` the rider skeleton and animation.
 - `src/world/places.js` place search, OSM fetch (Overpass, with mirrors and retries) and elevation; `src/world/gardens.js` fills in plots, hedges, fences, bushes and trees OSM lacks; `src/world/buildings.js` houses with roofs, windows and doors.
-- `src/ui/minimap.js` the minimap.
+- `src/ui/minimap.js` the minimap; `src/ui/editor.js` the track editor (map mode and GPS mode).
 - `src/net/backend.js` Supabase calls; the network layer in `src/game.js` ("shared courses and leaderboards") turns rows into tracks in local metres and computes leaderboards from runs.
 - In dev mode `window.__hk` exposes state for debugging, and `window.__hkCam = (camera, board) => {...}` can override the camera for inspection shots.
 

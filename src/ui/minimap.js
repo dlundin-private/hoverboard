@@ -64,6 +64,9 @@ export function setMapWorld(W) {
   }
 }
 
+/** The drawn map of the current world, for the track editor: layer canvas, origin and pixels per metre. */
+export function mapLayer() { return layer ? { layer, ox, oz, S } : null; }
+
 export function showMinimap(on) { if (el) el.classList.toggle('hidden', !on); }
 
 /** Draws the map around the player. route: rings, next: index of the next ring (-1 = none). */

@@ -145,3 +145,11 @@ input[type=file]{font-size:14px;padding:8px}
 .rmChev{width:18px;height:18px;border-right:4px solid #fff;border-bottom:4px solid #fff;transform:rotate(45deg);filter:drop-shadow(0 0 2px rgba(255,106,26,.95)) drop-shadow(0 1px 3px rgba(0,0,0,.5))}
 #ringDist{font-size:13px;font-weight:800;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.7),0 0 6px rgba(255,106,26,.8);font-variant-numeric:tabular-nums}
 #ringMark.edge #ringDist{display:none}
+/* track editor */
+#editor{position:fixed;inset:0;z-index:20;background:#6fa64a;touch-action:none}
+#editor canvas{position:absolute;inset:0;display:block;cursor:crosshair}
+#editor .edTop{position:absolute;left:12px;right:12px;top:calc(env(safe-area-inset-top,0px) + 10px);background:var(--panel);border-radius:14px;padding:10px 12px;font-size:14px;line-height:1.35;box-shadow:0 4px 18px rgba(0,0,0,.2)}
+#editor .edBar{position:absolute;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 12px);display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+#editor .edBar .btn{flex:0 1 auto;min-width:auto;padding:10px 14px}
+#editor .edBar .btn:disabled{opacity:.45}
+#toast{z-index:30}
