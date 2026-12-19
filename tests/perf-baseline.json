@@ -1,0 +1,86 @@
+{
+  "berguvsgatan": {
+    "name": "berguvsgatan",
+    "buildMs": 1191,
+    "trees": 654,
+    "obstacles": 17896,
+    "colliders": 17902,
+    "shadowCasters": 22657,
+    "views": {
+      "ground": {
+        "calls": 99,
+        "tris": 7167572,
+        "ms": 2141.5
+      },
+      "over": {
+        "calls": 75,
+        "tris": 7163378,
+        "ms": 2.8
+      }
+    },
+    "physicsSim": {
+      "steps": 480,
+      "msAvg": 3.72,
+      "msP95": 8.1,
+      "meters": 49
+    },
+    "ride": null,
+    "at": "2026-12-19T13:06:55.639Z"
+  },
+  "klappen": {
+    "name": "klappen",
+    "buildMs": 641,
+    "trees": 12163,
+    "obstacles": 15575,
+    "colliders": 15581,
+    "shadowCasters": 28592,
+    "views": {
+      "ground": {
+        "calls": 78,
+        "tris": 7502434,
+        "ms": 2670.6
+      },
+      "over": {
+        "calls": 73,
+        "tris": 7499324,
+        "ms": 2.9
+      }
+    },
+    "physicsSim": {
+      "steps": 480,
+      "msAvg": 2.01,
+      "msP95": 3.6,
+      "meters": 156
+    },
+    "ride": null,
+    "at": "2026-12-19T13:07:07.504Z"
+  },
+  "gamla-stan": {
+    "name": "gamla-stan",
+    "buildMs": 1017,
+    "trees": 64,
+    "obstacles": 2971,
+    "colliders": 2977,
+    "shadowCasters": 4366,
+    "views": {
+      "ground": {
+        "calls": 85,
+        "tris": 2749946,
+        "ms": 3738.3
+      },
+      "over": {
+        "calls": 81,
+        "tris": 2748154,
+        "ms": 1.9
+      }
+    },
+    "physicsSim": {
+      "steps": 480,
+      "msAvg": 0.59,
+      "msP95": 1.2,
+      "meters": 177
+    },
+    "ride": null,
+    "at": "2026-12-19T13:07:22.184Z"
+  }
+}

@@ -503,3 +503,6 @@ export function removeRagdoll() {
   for (const k in rag) S.world.removeRigidBody(rag[k]);
   rag = null;
 }
+
+/** Number of colliders in the physics world (for the performance overlay and the benchmark). */
+export function colliderCount() { return S.world ? S.world.colliders.len() : 0; }

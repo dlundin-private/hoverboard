@@ -1,0 +1,5 @@
+{
+  "note": "Limits per build (tests/perf.spec.ts). Counts are per frame; times in ms. See docs/rules.md, Performance.",
+  "default": { "buildMs": 1e9, "colliders": 1e9, "shadowCasters": 1e9, "views.ground.tris": 1e12, "views.ground.calls": 1e9, "views.over.tris": 1e12, "physicsSim.msAvg": 1e9, "physicsSim.msP95": 1e9 },
+  "places": { "berguvsgatan": {}, "klappen": {}, "gamla-stan": {} }
+}

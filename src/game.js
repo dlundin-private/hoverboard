@@ -12,6 +12,7 @@ import { createRider } from './board/rider.js';
 import { GrassField, CELL as GCELL, MAX_H as GMAX } from './world/grassfield.js';
 import { initMinimap, setMapWorld, showMinimap, drawMinimap, mapLayer } from './ui/minimap.js';
 import { openEditor } from './ui/editor.js';
+import * as Perf from './dev/perf.js';
 await Phys.initPhysics();
 const $=id=>document.getElementById(id);
 const clamp=(v,a,b)=>v<a?a:v>b?b:v;
@@ -1098,6 +1099,7 @@ const bUp=()=>{touch.boost=false;tB.classList.remove('down')};tB.addEventListene
 tJ.addEventListener('pointerdown',e=>{jumpQ=true;tJ.classList.add('down');setTimeout(()=>tJ.classList.remove('down'),150);e.preventDefault()});
 const isTouch=()=>window.matchMedia('(pointer:coarse)').matches||('ontouchstart' in window);
 function readInput(){
+  if(benchDrive)return benchDrive();
   let thr=0,steer=0;
   if(keys.KeyW||keys.ArrowUp)thr+=1;if(keys.KeyS||keys.ArrowDown)thr-=1;
   if(keys.KeyA||keys.ArrowLeft)steer-=1;if(keys.KeyD||keys.ArrowRight)steer+=1;
@@ -1906,16 +1908,18 @@ function updateRingMark(nx){
 
 // ---------- main loop
 initMinimap(store);
-buildWorld($('seed').value);placePlayer();renderWorldPick();showBest();refreshTiers();initNet().then(()=>{renderWorldPick();showBest();if(currentKey()!==W.seed)prepareWorld(currentKey(),true)});
+buildWorld($('seed').value);placePlayer();renderWorldPick();showBest();refreshTiers();let booted=false;initNet().then(()=>{renderWorldPick();showBest();if(currentKey()!==W.seed)return prepareWorld(currentKey(),true)}).finally(()=>{booted=true});
+let benchLock=false,benchDrive=null;
 let last=performance.now(),fovNow=62,farOn=null;const perf={acc:0,n:0,win:0,fps:60,good:0};let showFps=store.get('hk-fps')!=='0';
 let edgeTold=false;
 function frame(t){
+  Perf.frameStart(renderer);
   EDGE_U.uT.value=t/1000;EDGE_U.uP.value.set(P.x,0,P.z);
   requestAnimationFrame(frame);
   const rawDt=(t-last)/1000,dt=Math.min(0.033,rawDt);last=t;
   perf.acc+=rawDt;perf.n++;perf.win+=rawDt;
   if(perf.win>=0.5){const avg=perf.acc/perf.n;perf.fps=Math.round(1/avg);perf.acc=0;perf.n=0;perf.win=0;
-    if(state==='menu'){perf.good=0}
+    if(state==='menu'||benchLock){perf.good=0}
     else if(avg>1/52){perf.good=0;if(shadowLvl>0)setShadowLvl(shadowLvl-1);else if(grassQ>0)setGrassQ(grassQ-1);else if(prNow>PR_FLOOR){prNow=Math.max(PR_FLOOR,prNow-0.25);renderer.setPixelRatio(prNow);resize()}}
     else if(avg<1/57.5){perf.good++;if(perf.good>=8){perf.good=0;if(prNow<PR_CAP){prNow=Math.min(PR_CAP,prNow+0.25);renderer.setPixelRatio(prNow);resize()}else if(grassQ<GRASS_QMAX)setGrassQ(grassQ+1);else if(shadowLvl<SHADOW_MAX)setShadowLvl(shadowLvl+1)}}
     else perf.good=0;
@@ -1929,7 +1933,7 @@ function frame(t){
     else{big.textContent=String(now);big.style.opacity=1}
   }
   if(playing||state==='done'){
-    physics(dt,state==='done'||bail?NOINPUT:readInput());if(bail)updateBail(dt);P.simT=(P.simT||0)+dt;
+    {const endP=Perf.mark('physics');physics(dt,state==='done'||bail?NOINPUT:readInput());endP()}if(bail)updateBail(dt);P.simT=(P.simT||0)+dt;
     active=mow(dt);
     if(state==='race'){
       raceT+=dt;const c=W.route[cpIdx];
@@ -2034,12 +2038,42 @@ function frame(t){
   if(import.meta.env.DEV&&window.__hkCam)window.__hkCam(camera,board);
   sky.position.copy(camera.position);
   if(state==='menu'||state==='garage')placeSun(state==='garage'?P.x:0,0,state==='garage'?P.z:0);else placeSun(P.x+Math.sin(P.h)*25,P.gy,P.z+Math.cos(P.h)*25);
-  renderer.render(scene,camera);
+  {const endR=Perf.mark('render');renderer.render(scene,camera);endR()}
+  Perf.frameEnd(renderer,rawDt);
 }
 requestAnimationFrame(frame);
+// ?perf=1 shows the measurement overlay (works in the published game too, e.g. on a phone)
+if(/[?&]perf=1/.test(location.search))Perf.showOverlay(()=>({träd:W&&W.trees?W.trees.length:0,kroppar:Phys.colliderCount(),skugga:shadowLvl,gräs:grassQ,pr:prNow}));
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&AC)AC.suspend();else if(AC&&state!=='menu')AC.resume()});
 // debugging in development mode
 if(import.meta.env.DEV)window.__hk={P,get W(){return W},get state(){return state},keys,Phys,get shape(){return curShape},cfg,renderer,sun,scene,camera,RIDER,board,startBail,get bail(){return bail}};
+// dev only: benchmark. Builds a saved place from tests/fixtures/<name>.json with fixed settings, renders
+// two fixed views for exact counts, then rides on autopilot along the generated route and records every frame.
+if(import.meta.env.DEV)window.__hkBench=async(name,rideSec=8,steps=480)=>{
+  for(let i=0;i<300&&!booted;i++)await new Promise(r=>setTimeout(r,100));   // let the start-up world finish first
+  season='summer';benchLock=true;setShadowLvl(2);prNow=1;renderer.setPixelRatio(1);resize();
+  const d=await (await fetch('/tests/fixtures/'+name+'.json')).json();
+  const t0=performance.now();buildWorldFromData(d,'bench:'+name);if(grassQ!==2)setGrassQ(2);placePlayer();const buildMs=performance.now()-t0;
+  setRoute(W.genRoute,W.genStart);placePlayer();mode='free';state='free';showOnly(null);hud.classList.remove('hidden');
+  const views={};
+  const shot=(nm,set)=>{set(camera);W.grass&&W.grass.update(camera.position,1,SUN_DIR);sky.position.copy(camera.position);renderer.info.autoReset=false;renderer.info.reset();
+    const t1=performance.now();renderer.render(scene,camera);const ms=performance.now()-t1;views[nm]={calls:renderer.info.render.calls,tris:renderer.info.render.triangles,ms:Math.round(ms*10)/10}};
+  const s0=W.genStart,n0=W.route[0]||{x:s0.x+1,z:s0.z},a0=Math.atan2(n0.x-s0.x,n0.z-s0.z),y0=hAt(s0.x,s0.z);
+  camera.fov=62;camera.near=0.08;camera.far=400;camera.updateProjectionMatrix();
+  shot('ground',c=>{c.position.set(s0.x-Math.sin(a0)*6,y0+2.4,s0.z-Math.cos(a0)*6);c.lookAt(s0.x+Math.sin(a0)*20,y0+1,s0.z+Math.cos(a0)*20);placeSun(s0.x,y0,s0.z)});
+  shot('over',c=>{const R=Math.max(W.maxX-W.minX,W.maxZ-W.minZ);c.position.set(-R*0.3,hAt(0,0)+R*0.22,R*0.3);c.lookAt(0,hAt(0,0),0);placeSun(0,hAt(0,0),0)});
+  // autopilot: full throttle and boost, steer toward the next route point
+  let wp=0,dist=0,px=P.x,pz=P.z;benchDrive=()=>{dist+=Math.hypot(P.x-px,P.z-pz);px=P.x;pz=P.z;const pts=W.route;if(!pts.length)return{thr:1,steer:0,boost:true,jump:false};let c=pts[wp%pts.length];if(Math.hypot(c.x-P.x,c.z-P.z)<8){wp++;c=pts[wp%pts.length]}
+    let e=Math.atan2(c.x-P.x,c.z-P.z)-P.h;e=Math.atan2(Math.sin(e),Math.cos(e));return{thr:1,steer:clamp(-e*2,-1,1),boost:true,jump:false}};
+  // physics: fixed 1/60 s steps on autopilot without rendering, the same on every machine
+  const ph=[];state='bench';for(let i=0;i<steps;i++){const t1=performance.now();physics(1/60,benchDrive());if(bail)updateBail(1/60);mow(1/60);ph.push(performance.now()-t1)}
+  ph.sort((a,b)=>a-b);const physicsSim={steps,msAvg:Math.round(ph.reduce((a,b)=>a+b,0)/steps*100)/100,msP95:Math.round(ph[Math.floor(steps*0.95)]*100)/100,meters:Math.round(dist)};
+  if(bail)endBail();placePlayer();state='free';
+  let ride=null;if(rideSec>0){await new Promise(r=>setTimeout(r,800));Perf.startRecording();await new Promise(r=>setTimeout(r,rideSec*1000));ride=Perf.summarize(Perf.stopRecording())}
+  benchDrive=null;const tR=performance.now();
+  let casters=0;world.traverse(o=>{if(o.castShadow&&o.visible)casters+=o.isInstancedMesh?o.count:1});
+  void tR;return{name,buildMs:Math.round(buildMs),trees:W.trees.length,obstacles:W.obs.length,colliders:Phys.colliderCount(),shadowCasters:casters,views,physicsSim,ride};
+};
 // dev only: fetch a real place by name and frame it for inspection, without saving or sharing anything
 if(import.meta.env.DEV)window.__hkTour=async(q,half=450)=>{
   const hits=await Places.searchPlace(q);if(!hits.length)return{q,error:'not found'};const h=hits[0];
