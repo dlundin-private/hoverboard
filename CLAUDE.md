@@ -18,6 +18,7 @@ The original prototype is `docs/prototyp/hoverklipp.html`: a single ~1,700-line 
 - Two edges to choose from: Rakblad (strong boost, does not cut fences) and Laser (cuts fences and thick trees at lower speed, weak boost). The laser must be clearly visible.
 - First and third person, switchable while playing.
 - No Cloudflare.
+- Never fetch anything from servers or services in Russia, China, Iran, Israel or North Korea (decided 2026-12-19; maps.mail.ru was removed from the Overpass mirrors). Check where a new external host runs before adding it. Current hosts: Overpass (overpass-api.de, z.overpass-api.de in FI/DE; overpass.kumi.systems, overpass.private.coffee in AT), Nominatim (OSMF via Fastly), AWS S3 elevation tiles (US), Google Fonts, Supabase (database in Ireland, API fronted by Cloudflare - conflicts with the rule above, see plan).
 - Published with GitHub Pages via Actions (`.github/workflows/pages.yml`) from `main` to https://hoverklipp.chandler.se. The domain is set in the repo's Pages settings, not with a CNAME file.
 - Realistic physics with Rapier (decided 2026-12-19): the board is a rigid body on four stiff hover springs with inertia, real air drag and weight on slopes. It should feel like a tight, modern board, not a boat.
 - The rider stands sideways like on a snowboard or skateboard, kicks to get going, then rides on weight control (front foot = faster, back foot = brake). At speed, turns are wide (a 90° turn needs a jump) and the rider leans into carves; the inner hand can brush through tall grass.
