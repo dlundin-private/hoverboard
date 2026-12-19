@@ -101,7 +101,9 @@ export function createRider(mats) {
     if (st.landed > 1) S.crouchV = (S.crouchV || 0) + Math.min(4, st.landed * 0.45);
     const kicking = st.kick >= 0;
     // weight: over the front foot to go faster, over the back foot to brake
-    let shift = st.brake ? -1 : st.thr > 0 ? 0.85 * st.thr : 0;
+    // weight follows physics: lean along the line of the force from the feet (st.pitch = tan of that angle along the board),
+    // plus a little anticipation from the controls (front foot to speed up, back foot to brake)
+    let shift = Math.max(-1, Math.min(1, (st.pitch || 0) * 1.5 + (st.brake ? -0.25 : st.thr > 0 ? 0.15 * st.thr : 0)));
     let twist = st.yaw * 0.18;                    // shoulders lead the turn
     if (kicking) {
       // push: sink onto the front leg, open the shoulders toward the direction of travel
@@ -114,11 +116,14 @@ export function createRider(mats) {
     spring(S, 'twist', Math.max(-0.6, Math.min(1.1, twist)), 10, 0.75, dt);
     spring(S, 'armLag', (st.yaw || 0) * 0.25 + S.shift * 0.2, 7, 0.45, dt);
     const c = Math.max(0, Math.min(0.85, S.crouch));
+    // balancing arms: they spread when the weight or the lean changes fast, then settle
+    const bal = Math.min(1, Math.abs(S.shiftV || 0) * 0.35 + Math.abs(S.leanV || 0) * 0.25);
+    spring(S, 'bal', bal, 9, 0.7, dt);
 
     // hips: down when crouching, over the front foot when pumping, toward toes/heels in a carve
     // when kicking, the hips move out over the toe edge so the push foot can reach the ground beside the board
     S.kickZ = (S.kickZ || 0) + ((kicking ? 0.34 : 0) - (S.kickZ || 0)) * Math.min(1, 10 * dt);
-    hips.position.set(S.shift * 0.22, 0.97 - c * 0.36, toe * 0.18 - heel * 0.26 + S.kickZ);
+    hips.position.set(S.shift * 0.26, 0.97 - c * 0.36, toe * 0.18 - heel * 0.26 + S.kickZ);
     hips.rotation.set(0.05 + c * 0.15, S.shift * 0.12 + S.twist * 0.25, 0);
     // back bends forward with the crouch; chest counter-rotates against the hips
     spine.rotation.set(0.15 + c * 0.25 + toe * 0.2 - heel * 0.08, S.twist * 0.35, -S.shift * 0.32);
@@ -152,6 +157,7 @@ export function createRider(mats) {
     armL.el.rotation.set(-0.45 + toe * 0.35, 0, 0);
     armR.sh.rotation.set(-0.15 + heel * 1.3 - toe * 0.2 + lag * 0.4, 0, -0.62 - heel * 0.35 - toe * 0.35 - c * 0.2 - S.shift * 0.35);
     armR.el.rotation.set(-0.45 + heel * 0.25, 0, 0);
+    armL.sh.rotation.z += S.bal * 0.6; armR.sh.rotation.z -= S.bal * 0.6; armL.el.rotation.x -= S.bal * 0.3; armR.el.rotation.x -= S.bal * 0.3;
     if (st.air) { armL.sh.rotation.z += 0.55; armR.sh.rotation.z -= 0.55; armL.el.rotation.x -= 0.3; armR.el.rotation.x -= 0.3; }
     if (kicking) {
       // counter-swing: the back arm swings forward while the pushing foot goes back

@@ -72,9 +72,9 @@ export function buildPhysics(W, terrain) {
     const desc = RAPIER.ColliderDesc.heightfield(nrows, ncols, h, { x: sx, y: 1, z: sz })
       .setTranslation((terrain.minX + terrain.maxX) / 2, 0, (terrain.minZ + terrain.maxZ) / 2)
       .setFriction(0.6).setCollisionGroups(GROUP_WORLD);
-    world.createCollider(desc);
+    S.groundCol = world.createCollider(desc);
   } else {
-    world.createCollider(RAPIER.ColliderDesc.cuboid(4000, 1, 4000).setTranslation(0, -1, 0).setFriction(0.6).setCollisionGroups(GROUP_WORLD));
+    S.groundCol = world.createCollider(RAPIER.ColliderDesc.cuboid(4000, 1, 4000).setTranslation(0, -1, 0).setFriction(0.6).setCollisionGroups(GROUP_WORLD));
   }
 
   // walls around the world
@@ -205,17 +205,23 @@ export function stepBoard(dt, ctl, out) {
   const down = { x: -_up.x, y: -_up.y, z: -_up.z };
   // the front rays look a bit ahead along the velocity, so the springs have time to lift before a ramp
   const ahead = Math.min(0.9, Math.max(0, _v.dot(_fwd)) * 0.035);
+  // Hover rays look through vegetation the board can cut at this speed (hedges, bushes, fences for the laser):
+  // the board then sinks into it and slices it instead of floating on top of it.
+  const spNow = Math.hypot(_v.x, _v.z);
+  const seeThrough = (c2) => { const o = S.cutMap.get(c2.handle); return !(o && (o.kind === 'hedge' || o.kind === 'bush' || o.kind === 'fence') && ctl.canCut && ctl.canCut(o, spNow, true)); };
   for (const corner of S.corners) {
     _r.copy(corner).applyQuaternion(_q); _p.set(t.x + _r.x, t.y + _r.y, t.z + _r.z);
     const o = corner.z > 0 ? ahead : 0;
     const org = { x: _p.x + _up.x * RAY_UP + _fwd.x * o, y: _p.y + _up.y * RAY_UP + _fwd.y * o, z: _p.z + _up.z * RAY_UP + _fwd.z * o };
-    let hit = world.castRayAndGetNormal(new RAPIER.Ray(org, down), RAY_LEN + RAY_UP, false, undefined, undefined, S.col, b);
+    let hit = world.castRayAndGetNormal(new RAPIER.Ray(org, down), RAY_LEN + RAY_UP, false, undefined, undefined, S.col, b, seeThrough);
     let d = hit ? hit.timeOfImpact - RAY_UP : 0;
     // On a steep slope a corner can end up below the ground, so its ray starts under the surface and misses
     // (or reads a negative distance). Then measure from well above, straight down, and project onto the board's up.
+    // a ray that starts inside an obstacle (a hedge the board has sunk into) says nothing useful: skip it
+    if (hit && d < 0 && !(S.groundCol && hit.collider && hit.collider.handle === S.groundCol.handle)) continue;
     if (!hit || d < 0) {
       const top = { x: _p.x, y: _p.y + 3, z: _p.z };
-      const h2 = world.castRayAndGetNormal(new RAPIER.Ray(top, { x: 0, y: -1, z: 0 }), 3 + RAY_LEN, false, undefined, undefined, S.col, b);
+      const h2 = world.castRayAndGetNormal(new RAPIER.Ray(top, { x: 0, y: -1, z: 0 }), 3 + RAY_LEN, false, undefined, undefined, S.col, b, (c2) => c2 === S.groundCol || c2.handle === (S.groundCol && S.groundCol.handle));
       if (!h2) continue;
       hit = h2; d = (_p.y - (top.y - h2.timeOfImpact)) * Math.max(0.3, _up.y);
     }

@@ -880,7 +880,7 @@ const suitMat=new THREE.MeshLambertMaterial({color:cfg.suit}),skin=new THREE.Mes
 const visor=new THREE.MeshStandardMaterial({color:0x101418,roughness:0.15,metalness:0.8});
 // the rider stands sideways (left foot forward) and is animated every frame
 const RIDER=createRider({suit:suitMat,skin,helm:helmMat,visor,shoe:new THREE.MeshLambertMaterial({color:0x26282c})});rider.add(RIDER.root);
-let leanS=0,latA=0,lastV={h:0},kickT=-1,touchT=0,safeT=0,safePos=null,stuckT=0;
+let leanS=0,latA=0,lastV={h:0,vx:0,vy:0,vz:0},accW=new THREE.Vector3(),_balQ=new THREE.Quaternion(),_ua=new THREE.Vector3(),kickT=-1,touchT=0,safeT=0,safePos=null,stuckT=0;
 
 function buildBoard(){
   if(parts){board.remove(parts);parts.traverse(o=>{if(o.isMesh){o.geometry.dispose();(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{if(m.map)m.map.dispose();m.dispose()})}})}
@@ -995,29 +995,82 @@ function updateParticles(dt){
 }
 
 // ---------- sound
-let mowF=null,mowG=null,windSrc=null,windF=null,windG=null,lOsc=null,lGain=null,AC=null,master=null,hum=null,humGain=null,noiseBuf=null,lastSnip=0,muted=store.get('hk-muted')==='1';
+// Everything is synthesised with Web Audio (no sample files): a low hover turbine that rises with speed,
+// wind, grass being sliced, thumps for landings and impacts, soft chimes with a little reverb for the UI.
+let AC=null,master=null,bus=null,verb=null,muted=store.get('hk-muted')==='1',lastSnip=0,noiseBuf=null,pinkBuf=null;
+const SND={};
+function pinkNoise(sec){const n=Math.floor(AC.sampleRate*sec),buf=AC.createBuffer(1,n,AC.sampleRate),d=buf.getChannelData(0);
+  let b0=0,b1=0,b2=0,b3=0,b4=0,b5=0,b6=0;for(let i=0;i<n;i++){const w=Math.random()*2-1;b0=0.99886*b0+w*0.0555179;b1=0.99332*b1+w*0.0750759;b2=0.969*b2+w*0.153852;b3=0.8665*b3+w*0.3104856;b4=0.55*b4+w*0.5329522;b5=-0.7616*b5-w*0.016898;d[i]=(b0+b1+b2+b3+b4+b5+b6+w*0.5362)*0.11;b6=w*0.115926}return buf}
+function loopSrc(buf,rate=1){const s2=AC.createBufferSource();s2.buffer=buf;s2.loop=true;s2.playbackRate.value=rate;s2.start();return s2}
+function filt(type,freq,Q=0.7){const f2=AC.createBiquadFilter();f2.type=type;f2.frequency.value=freq;f2.Q.value=Q;return f2}
+function gain(v=0){const g=AC.createGain();g.gain.value=v;return g}
 function initAudio(){
   if(AC){if(AC.state==='suspended')AC.resume();return}
   try{
     AC=new(window.AudioContext||window.webkitAudioContext)();
-    master=AC.createGain();master.gain.value=muted?0:1;master.connect(AC.destination);
-    hum=AC.createOscillator();hum.type='sawtooth';hum.frequency.value=60;
-    const f=AC.createBiquadFilter();f.type='lowpass';f.frequency.value=520;
-    humGain=AC.createGain();humGain.gain.value=0;hum.connect(f).connect(humGain).connect(master);hum.start();
-    const wb=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate),wd=wb.getChannelData(0);for(let i=0;i<wd.length;i++)wd[i]=Math.random()*2-1;
-    windSrc=AC.createBufferSource();windSrc.buffer=wb;windSrc.loop=true;windF=AC.createBiquadFilter();windF.type='bandpass';windF.Q.value=0.7;windF.frequency.value=400;windG=AC.createGain();windG.gain.value=0;windSrc.connect(windF).connect(windG).connect(master);windSrc.start();
-    mowF=AC.createBiquadFilter();mowF.type='bandpass';mowF.Q.value=1.4;mowF.frequency.value=900;mowG=AC.createGain();mowG.gain.value=0;
-    const ms=AC.createBufferSource();ms.buffer=wb;ms.loop=true;ms.playbackRate.value=0.8;ms.connect(mowF).connect(mowG).connect(master);ms.start();
-    lOsc=AC.createOscillator();lOsc.type='sine';lOsc.frequency.value=220;lGain=AC.createGain();lGain.gain.value=0;lOsc.connect(lGain).connect(master);lOsc.start();
-    noiseBuf=AC.createBuffer(1,Math.floor(AC.sampleRate*0.4),AC.sampleRate);
-    const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,2);
+    master=gain(muted?0:1);const comp=AC.createDynamicsCompressor();comp.threshold.value=-18;comp.ratio.value=3;comp.attack.value=0.005;comp.release.value=0.2;
+    master.connect(comp).connect(AC.destination);bus=gain(0.9);bus.connect(master);
+    // small room/outdoor reverb from decaying stereo noise
+    {const len=Math.floor(AC.sampleRate*1.6),ir=AC.createBuffer(2,len,AC.sampleRate);for(let c=0;c<2;c++){const d=ir.getChannelData(c);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,3.2)}
+      const cv=AC.createConvolver();cv.buffer=ir;verb=gain(0.22);verb.connect(cv).connect(master)}
+    pinkBuf=pinkNoise(3);
+    noiseBuf=AC.createBuffer(1,Math.floor(AC.sampleRate*0.5),AC.sampleRate);{const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,2)}
+    // hover turbine: two detuned low sines and a soft octave, through a resonant low-pass, with a flutter
+    SND.humG=gain(0);SND.humLP=filt('lowpass',220,2.2);SND.humLP.connect(SND.humG).connect(bus);
+    SND.oA=AC.createOscillator();SND.oA.type='sine';SND.oB=AC.createOscillator();SND.oB.type='sine';SND.oC=AC.createOscillator();SND.oC.type='triangle';
+    const gC=gain(0.25);SND.oA.connect(SND.humLP);SND.oB.connect(SND.humLP);SND.oC.connect(gC).connect(SND.humLP);
+    SND.flut=AC.createOscillator();SND.flut.frequency.value=7;SND.flutG=gain(0);SND.flut.connect(SND.flutG).connect(SND.humG.gain);
+    // air pushed down under the board: low rumble of pink noise
+    SND.airG=gain(0);loopSrc(pinkBuf,0.6).connect(filt('lowpass',160,0.9)).connect(SND.airG).connect(bus);
+    // electric whine, faint, mostly when boosting
+    SND.wh=AC.createOscillator();SND.wh.type='sine';SND.whG=gain(0);SND.wh.connect(SND.whG).connect(bus);
+    for(const o of[SND.oA,SND.oB,SND.oC,SND.flut,SND.wh])o.start();
+    // wind with slow gusts
+    SND.windF=filt('bandpass',500,0.45);SND.windG=gain(0);loopSrc(pinkBuf,1).connect(SND.windF).connect(SND.windG).connect(bus);
+    SND.gust=AC.createOscillator();SND.gust.frequency.value=0.13;SND.gustG=gain(0);SND.gust.connect(SND.gustG).connect(SND.windG.gain);SND.gust.start();
+    // grass: a bright hiss while mowing
+    SND.mowF=filt('bandpass',3200,0.8);SND.mowG=gain(0);loopSrc(pinkBuf,1.3).connect(filt('highpass',1400)).connect(SND.mowF).connect(SND.mowG).connect(bus);
+    // laser: a clean hum with a slow shimmer
+    SND.lz=AC.createOscillator();SND.lz.type='sine';SND.lzG=gain(0);SND.lz2=AC.createOscillator();SND.lz2.type='sine';const lz2g=gain(0.35);
+    SND.lz.connect(SND.lzG);SND.lz2.connect(lz2g).connect(SND.lzG);SND.lzG.connect(bus);SND.lzG.connect(verb);SND.lz.start();SND.lz2.start();
   }catch(e){AC=null}
 }
-function noise(type,freq,rate,vol){if(!AC)return;const s=AC.createBufferSource();s.buffer=noiseBuf;s.playbackRate.value=rate;
-  const f=AC.createBiquadFilter();f.type=type;f.frequency.value=freq;const g=AC.createGain();g.gain.value=vol;s.connect(f).connect(g).connect(master);s.start()}
-function snip(v){if(!AC)return;const now=AC.currentTime;if(now-lastSnip<0.045)return;lastSnip=now;if(cfg.edge==='laser')tone(1500+Math.random()*700,0.05,v*0.18,'sawtooth');else noise('highpass',2800,0.9+Math.random()*0.5,v)}
-function tone(freq,dur,vol,type='sine',when=0){if(!AC)return;const t=AC.currentTime+when;const o=AC.createOscillator();o.type=type;o.frequency.value=freq;
-  const g=AC.createGain();g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(0.0001,t+dur);o.connect(g).connect(master);o.start(t);o.stop(t+dur+0.02)}
+// called every frame
+function audioFrame(on,sp,boosting,grounded,mow,laserOn,laserActive){
+  if(!AC||!SND.humG)return;const t=AC.currentTime,v=Math.min(1,sp/30),tc=0.08;
+  const f0=38+sp*1.6;
+  SND.oA.frequency.setTargetAtTime(f0,t,tc);SND.oB.frequency.setTargetAtTime(f0*1.503,t,tc);SND.oC.frequency.setTargetAtTime(f0*2,t,tc);
+  SND.humLP.frequency.setTargetAtTime(160+sp*22+(boosting?500:0),t,tc);
+  const hg=on?(0.07+v*0.06+(boosting?0.04:0)):0;SND.humG.gain.setTargetAtTime(hg,t,tc);
+  SND.flut.frequency.setTargetAtTime(6+sp*0.35,t,tc);SND.flutG.gain.setTargetAtTime(hg*0.25,t,tc);
+  SND.airG.gain.setTargetAtTime(on&&grounded?0.05+v*0.1:0,t,0.12);
+  SND.wh.frequency.setTargetAtTime(520+sp*28,t,tc);SND.whG.gain.setTargetAtTime(on?(boosting?0.018:0.003*v):0,t,0.15);
+  SND.windF.frequency.setTargetAtTime(380+sp*45,t,0.2);const wg=on?Math.min(0.32,v*v*0.3):0;SND.windG.gain.setTargetAtTime(wg,t,0.15);SND.gustG.gain.setTargetAtTime(wg*0.35,t,0.3);
+  SND.mowG.gain.setTargetAtTime(on?Math.min(0.28,mow*0.3):0,t,0.05);SND.mowF.frequency.setTargetAtTime(2400+mow*1600+sp*20,t,0.08);
+  SND.lz.frequency.setTargetAtTime(180+sp*3+(laserActive?90:0),t,0.05);SND.lz2.frequency.setTargetAtTime((180+sp*3)*2.01,t,0.05);
+  SND.lzG.gain.setTargetAtTime(laserOn?0.015+(laserActive?0.03:0):0,t,0.05);
+}
+function noise(type,freq,rate,vol){if(!AC)return;const s2=AC.createBufferSource();s2.buffer=noiseBuf;s2.playbackRate.value=rate;
+  const f2=filt(type,freq);const g=gain(vol);s2.connect(f2).connect(g);g.connect(bus);g.connect(verb);s2.start()}
+// a slice through grass: a short downward-sweeping swish
+function snip(v){if(!AC)return;const now=AC.currentTime;if(now-lastSnip<0.04)return;lastSnip=now;
+  const s2=AC.createBufferSource();s2.buffer=pinkBuf;s2.playbackRate.value=1.4;const f2=filt('bandpass',4200+Math.random()*1500,1.2);
+  f2.frequency.setValueAtTime(f2.frequency.value,now);f2.frequency.exponentialRampToValueAtTime(1300,now+0.11);
+  const g=gain(0);g.gain.setValueAtTime(0,now);g.gain.linearRampToValueAtTime(Math.min(0.5,v*1.6),now+0.008);g.gain.exponentialRampToValueAtTime(0.0001,now+0.13);
+  s2.connect(f2).connect(g).connect(bus);s2.start(now,Math.random()*2,0.16);
+  if(cfg.edge==='laser'){const o=AC.createOscillator();o.frequency.setValueAtTime(2400,now);o.frequency.exponentialRampToValueAtTime(900,now+0.07);const g2=gain(0);g2.gain.setValueAtTime(v*0.05,now);g2.gain.exponentialRampToValueAtTime(0.0001,now+0.08);o.connect(g2).connect(bus);g2.connect(verb);o.start(now);o.stop(now+0.1)}}
+// jump: air rushing past, rising
+function whoosh(vol=0.25){if(!AC)return;const now=AC.currentTime,s2=AC.createBufferSource();s2.buffer=pinkBuf;const f2=filt('bandpass',500,0.9);
+  f2.frequency.setValueAtTime(400,now);f2.frequency.exponentialRampToValueAtTime(2200,now+0.35);const g=gain(0);g.gain.linearRampToValueAtTime(vol,now+0.06);g.gain.exponentialRampToValueAtTime(0.0001,now+0.45);
+  s2.connect(f2).connect(g).connect(bus);s2.start(now,Math.random(),0.5)}
+// tone(): low frequencies become thumps (impacts, landings, falling trees), higher ones soft bell-like chimes
+function tone(freq,dur,vol,type='sine',when=0){if(!AC)return;const t=AC.currentTime+when;void type;
+  if(freq<130){const o=AC.createOscillator();o.type='sine';o.frequency.setValueAtTime(freq*2.4,t);o.frequency.exponentialRampToValueAtTime(Math.max(25,freq*0.55),t+dur*0.8);
+    const g=gain(0);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol*1.3,t+0.006);g.gain.exponentialRampToValueAtTime(0.0001,t+dur+0.1);o.connect(g).connect(bus);o.start(t);o.stop(t+dur+0.15);
+    const s2=AC.createBufferSource();s2.buffer=noiseBuf;const f2=filt('lowpass',900);const g2=gain(vol*0.5);s2.connect(f2).connect(g2).connect(bus);s2.start(t);return}
+  const g=gain(0);g.connect(bus);const send=gain(0.8);g.connect(send).connect(verb);
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol*0.55,t+0.008);g.gain.exponentialRampToValueAtTime(0.0001,t+dur*2.2+0.15);
+  for(const[m,a]of[[1,1],[2.0,0.28],[3.01,0.1]]){const o=AC.createOscillator();o.type='sine';o.frequency.value=freq*m;const ga=gain(a);o.connect(ga).connect(g);o.start(t);o.stop(t+dur*2.2+0.2)}}
 
 // ---------- controls
 const keys={};let jumpQ=false;
@@ -1113,7 +1166,7 @@ function physics(dt,inp){
   P.bst=boosting;
   let acc=0;if(inp.thr>0)acc=17*inp.thr;else if(inp.thr<0)acc=28*inp.thr;if(boosting)acc+=E.bAcc;
   P.steerS+=(inp.steer-P.steerS)*Math.min(1,8*dt);P.accS+=(acc-P.accS)*Math.min(1,5*dt);
-  if(P.jumped)tone(420,0.12,0.12,'triangle');
+  if(P.jumped)whoosh(0.22);
   if(P.landed>1.5)bump(P.landed*0.6);
   if(P.impact>2)bump(P.impact);
 }
@@ -1192,7 +1245,7 @@ function landTrick(a){
   tone(660,0.1,0.15,'triangle');tone(880,0.12,0.15,'triangle',0.08);tone(1320,0.18,0.14,'triangle',0.16);
 }
 // Can the board cut this obstacle right now? (called by the physics on contact)
-function canCut(o,sp){return !!(o.kind&&o.ref&&o.ref.alive&&sp>=TIER[o.kind]&&P.y-P.gy-0.08<=o.h)}
+function canCut(o,sp,anyHeight){return !!(o.kind&&o.ref&&o.ref.alive&&sp>=TIER[o.kind]&&(anyHeight||P.y-P.gy-0.08<=o.h+0.3))}
 // Decides whether the board cuts through an obstacle it is about to enter. If the speed is too low
 // the obstacle stays and Rapier lets the board bounce.
 function checkCuts(dt){
@@ -1874,7 +1927,13 @@ function frame(t){
   const fwdSp=P.vx*fx+P.vz*fz,leanT=P.grounded&&sp>3?clamp(Math.atan(-fwdSp*latA/9.81),-0.95,0.95):0;leanS+=(leanT-leanS)*Math.min(1,7*dt);
   // the board follows the rider's weight: nose dips a little on throttle, rises when braking
   board.quaternion.copy(P.q);board.rotateZ(leanS);board.rotateX(clamp(RIDER.shift,-1,1)*(RIDER.shift>0?0.035:0.07));
-  const rs=RIDER.update({sp,thr:P.thr||0,brake:!!P.brake,lean:leanS,yaw:latA,vy:P.vy||0,air:!P.grounded,landed:P.landed||0,kick:kickT,hw:curShape.hw,groundY:-(P.y-P.gy)+0.02,dt});
+  // Balance: the feet push on the rider with m(a - g), so the centre of mass must sit on that line.
+  // Take the board's real acceleration, add gravity, and turn it into the board's frame:
+  // pitch > 0 means lean toward the nose (speeding up), < 0 toward the tail (braking, or riding uphill).
+  if(dt>0){const k=Math.min(1,10*dt);accW.x+=((P.vx-lastV.vx)/dt-accW.x)*k;accW.y+=((P.vy-lastV.vy)/dt-accW.y)*k;accW.z+=((P.vz-lastV.vz)/dt-accW.z)*k;lastV.vx=P.vx;lastV.vy=P.vy;lastV.vz=P.vz}
+  _ua.set(clamp(accW.x,-25,25),clamp(accW.y,-25,25)+9.81,clamp(accW.z,-25,25)).applyQuaternion(_balQ.copy(P.q).invert());
+  const balPitch=P.grounded?clamp(_ua.z/Math.max(2,_ua.y),-0.8,0.8):0;
+  const rs=RIDER.update({pitch:balPitch,sp,thr:P.thr||0,brake:!!P.brake,lean:leanS,yaw:latA,vy:P.vy||0,air:!P.grounded,landed:P.landed||0,kick:kickT,hw:curShape.hw,groundY:-(P.y-P.gy)+0.02,dt});
   // deep turn at speed: the inner hand brushes through tall grass
   if(playing&&rs.reach>0.5&&sp>7&&P.grounded&&W.n)handBrush(rs.hand,dt);
   cutFlash*=Math.exp(-5*dt);
@@ -1942,11 +2001,8 @@ function frame(t){
     $('fps').classList.toggle('hidden',!(showFps&&state!=='menu'))}
   showMinimap(state!=='menu'&&state!=='garage'&&!hud.classList.contains('hidden'));
   if(toastT>0){toastT-=dt;if(toastT<=0)$('toast').style.opacity=0}
-  if(AC&&windG){const won=(playing||state==='done')&&!muted;windG.gain.setTargetAtTime(won?Math.min(0.22,Math.pow(sp/30,2)*0.16):0,AC.currentTime,0.1);windF.frequency.setTargetAtTime(300+sp*55,AC.currentTime,0.1)}
-  if(AC&&lGain){const lon=cfg.edge==='laser'&&(playing||state==='garage')&&!muted;lGain.gain.setTargetAtTime(lon?0.012+(active?0.03:0)+cutFlash*0.02:0,AC.currentTime,0.05);lOsc.frequency.setTargetAtTime(210+sp*6+(active?120:0),AC.currentTime,0.05)}
   mowLevel*=Math.exp(-4*dt);
-  if(AC&&mowG){const on=(playing||state==='done')&&!muted;mowG.gain.setTargetAtTime(on?mowLevel*0.22:0,AC.currentTime,0.05);mowF.frequency.setTargetAtTime(700+mowLevel*700+sp*12,AC.currentTime,0.08)}
-  if(AC&&humGain){const on=(playing||state==='done'||state==='garage')&&!muted;humGain.gain.setTargetAtTime(on?0.03+sp*0.0012:0,AC.currentTime,0.1);hum.frequency.setTargetAtTime(48+sp*3.2,AC.currentTime,0.1)}
+  audioFrame((playing||state==='done'||state==='garage')&&!muted,state==='garage'?0:sp,!!P.bst,!!P.grounded,mowLevel,cfg.edge==='laser'&&(playing||state==='garage')&&!muted,!!active&&!muted);
 
   if(W.grass)W.grass.update(camera.position,t/1000,SUN_DIR);
   if(import.meta.env.DEV&&window.__hkCam)window.__hkCam(camera,board);

@@ -99,3 +99,8 @@ Road classes: `"r"` road, `"rb"` / `"rl"` / `"rr"` road with sidewalks on both /
                          "laser":   { ... } } } }
 ```
 Segment `k` ends at ring `splits[k]` (the last segment at the last ring) and starts at the previous boundary or the start. The best segment time is kept independently of the best total time.
+
+## Sound and rider balance
+- Sound is synthesised with Web Audio, no sample files: a low hover turbine (detuned sines through a resonant low-pass, with flutter) that rises with speed, air rumble under the board, a faint electric whine when boosting, pink-noise wind with gusts, a bright hiss and short swishes for cut grass, pitch-dropping thumps for landings and impacts, a rising whoosh for jumps, and soft bell chimes with reverb for the UI. A compressor sits on the master bus.
+- The rider balances by physics: the feet push with m(a - g), so the centre of mass leans along that line. The board's real acceleration plus gravity, in the board's frame, sets how far the hips and upper body move toward the nose or tail; the controls add a little anticipation. Arms spread when the weight or the lean changes fast.
+- Hover rays look through hedges, bushes and fences the board can cut at its current speed, so the board sinks into them and slices them instead of floating on top.
