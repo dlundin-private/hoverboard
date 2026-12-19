@@ -33,6 +33,8 @@ const scene=new THREE.Scene();
 const SKY_TOP=new THREE.Color(0x3f7fc8),SKY_HOR=new THREE.Color(0xd6e2e6),SUN_DIR=new THREE.Vector3(60,48,38).normalize();
 scene.background=SKY_HOR.clone();
 scene.fog=new THREE.Fog(SKY_HOR.clone(),70,240);
+// Snowy places: a clearly blue sky and haze, so white mountains stand out against it
+function setAtmo(snowy){SKY_HOR.setHex(snowy?0x9cb9d6:0xd6e2e6);SKY_TOP.setHex(snowy?0x2a5fa8:0x3f7fc8);scene.fog.color.copy(SKY_HOR);scene.background.copy(SKY_HOR)}
 // sky: gradient from horizon to zenith plus a sun, same tone mapping as everything else
 const sky=new THREE.Mesh(new THREE.SphereGeometry(300,32,16),new THREE.ShaderMaterial({
   uniforms:{top:{value:SKY_TOP},hor:{value:SKY_HOR},sun:{value:SUN_DIR}},
@@ -155,7 +157,7 @@ patterned(M.trunk,'none',{name:'bark',scale:0.7,proj:'tri'});
 M.birch=L(0xe4e0d6);patterned(M.birch,'none',{name:'bark',scale:0.5,proj:'tri',amount:0.9});patterned(M.fence,'none',{name:'wood',scale:1.2,proj:'tri',amount:0.6});
 patterned(M.soil,'none',{name:'soil',scale:1.5});patterned(M.wallCap,'none',{name:'concrete',scale:1.2,proj:'tri'});
 const LEAF=[0x3f7f35,0x356f2f,0x4f8c3a,0x5a8f2e];
-const SNOW_C=new THREE.Color(0xe2e8ef);
+const SNOW_C=new THREE.Color(0xdbe2ec);
 const WALL_COLS=[0x8e2b1f,0x8e2b1f,0xe2c36b,0xefebe2,0xefebe2,0xa8c2d6,0xb3ada4,0xd9cdb4,0x9c4a32],ROOF_COLS=[0x3b3e44,0x2d2f33,0x8a3526,0x5a3d30,0x4a4644],DOOR_COLS=[0x5a3a2a,0xe8e4dc,0x2e3f52,0x3d5a3a];
 const FACADE=facadeMaterial();
 const houseMats=[0x8e2b1f,0x8e2b1f,0xe2c36b,0xefebe2,0xa8c2d6,0xb3ada4,0x6f8f6a].map(L);
@@ -244,8 +246,8 @@ function newBuilder(key,minX,maxX,minZ,maxZ){
     const ah=B.absH(x,z);if(!fixed&&ah>B.treeline)return;if(TER&&hAt(x,z)<TER.sea)return;
     const alpine=Math.max(0,Math.min(1,(ah-(B.treeline-250))/250));if(alpine>0.3)s*=1-alpine*0.4;
     if(fixed){B.inst(G.trunk,M.trunk,x,0,z,s,2.2*s,s);B.inst(G.crown,houseMats[6],x,3.7*s,z,2*s,2.3*s,2*s,rnd()*6);return}
-    const sp=pickSpecies(B.zone,where,leaf,alpine,rnd,B.americas),spec=SPECIES[sp];
-    let c=B.pick(spec.cols);if(B.snowAt(x,z))c=tmpC.setHex(c).lerp(SNOW_C,sp===5?0.15:0.5).getHex();
+    let sp=pickSpecies(B.zone,where,leaf,alpine,rnd,B.americas);if(B.bare&&(sp===0||sp===3))sp=sp===0?6:7;const spec=SPECIES[sp];
+    let c=B.pick(spec.cols);if(B.snowAt(x,z))c=tmpC.setHex(c).lerp(SNOW_C,sp===5?0.15:sp>=6?0.3:0.5).getHex();
     const t={x,z,y:hAt(x,z),s,sp,ry:rnd()*6.28,c,alive:true,i:B.trees.length};B.trees.push(t);
     B.addObs({t:'c',x,z,r:0.45*s,h:99,kind:s<1.02?'small':'big',ref:t});
   };
@@ -303,7 +305,7 @@ function finishWorld(B,route,start,extra){
   gf.snapshot();
   const w=Object.assign({seed:B.key,obs,beds,flowers,trees,bushes,hedges,fences,minX,maxX,minZ,maxZ,
     ogrid:B.ogrid,ox:B.ox,oz:B.oz,onx:B.onx,onz:B.onz,grass:gf,n:gf.cells,totalArea:gf.cells*GCELL*GCELL},extra||{});
-  W=w;resetCounters();
+  W=w;resetCounters();setAtmo(B.snowline<1e8&&!!TER&&TER.base+terRelief()+Math.min(...TER.heights)>B.snowline);
   gf.uniforms.uDry.value=GROUND_U.uGDry.value=B.zone==='dry'?0.75:B.zone==='desert'?0.5:0;
   gf.build(world,grassQ);
   GROUND_U.uGMask.value=gf.tex;GROUND_U.uGMaskB.value.copy(gf.uniforms.uMaskB.value);
@@ -584,7 +586,7 @@ function osmToWorld(osm,name){
   return d;
 }
 // ground surface that follows the height; surface colors are painted per vertex
-const AREA_COL={grass:0x88a846,park:0x88a846,scrub:0x7f9a46,wood:0x34502a,water:0x4f8fbf,pitch:0x62a445,paved:0xbab4a8,flower:0x5a3c27,sand:0xd8c493,rock:0x8a8780,snow:0xd7dfe8,heath:0x8b8a55,wetland:0x5a6b3f};
+const AREA_COL={grass:0x88a846,park:0x88a846,scrub:0x7f9a46,wood:0x34502a,water:0x4f8fbf,pitch:0x62a445,paved:0xbab4a8,flower:0x5a3c27,sand:0xd8c493,rock:0x8a8780,snow:0xcdd6e2,heath:0x8b8a55,wetland:0x5a6b3f};
 let terMat=null;
 function terrainMesh(areas,minX,maxX,minZ,maxZ){
   if(!terMat){terMat=new THREE.MeshLambertMaterial({color:0xffffff,vertexColors:true});patterned(terMat,'grass',GROUND_T)}
@@ -643,6 +645,7 @@ function buildWorldFromData(d,key){
     const tot=(maxX-minX)*(maxZ-minZ);let bA=0;for(const b of(Array.isArray(d.bld)?d.bld:[])){const p=validFlat(b.slice(1),6);if(p)bA+=polyArea(p)}B.urban=bA/tot>0.22;
     B.zone=climate(d.lat0||0,d.lon0||0,sandA/tot,greenA/tot);B.americas=(d.lon0||0)<-30;B.treeline=treeline(d.lat0||0);B.absH=(x,z)=>hAt(x,z)+(TER?TER.base:0);
     B.snowline=isWinter(d.lat0||0)?winterSnowline(d.lat0||0):1e9;
+    B.bare=isWinter(d.lat0||0)&&['temperate','north','arctic'].includes(B.zone);   // broadleaf trees drop their leaves in winter (zone checked below)
     if(TER){TER.zone=B.zone;TER.treeline=B.treeline;TER.snowline=B.snowline;TER.urban=B.urban;TER.volcanic=isVolcanicTreeless(d.lat0||0,d.lon0||0)}}
   let grassA=0,treeBudget=12000;const grassPolys=[],lowPolys=[];
   for(const a of(Array.isArray(d.areas)?d.areas:[])){
@@ -1078,6 +1081,10 @@ function physics(dt,inp){
     if(P.cuts.length){for(const o of P.cuts)cutObstacle(o);Phys.setPlanarVel(P.vx,P.vz)}
   }
   P.landed=landed;P.jumped=jumped;P.impact=impact;
+  // Safety net: under the ground (fell through the terrain) or past the map edge, put the board back
+  {const gH=hAt(P.x,P.z),out=P.x<W.minX-30||P.x>W.maxX+30||P.z<W.minZ-30||P.z>W.maxZ+30;
+    if(P.y<gH-3||out||!isFinite(P.y)){console.warn('hoverklipp: board rescued',{x:+P.x.toFixed(1),y:+P.y.toFixed(1),z:+P.z.toFixed(1),ground:+gH.toFixed(1),place:W.label});
+      const sp=safePos||{x:W.start.x,z:W.start.z,h:P.h};Phys.placeBoard(sp.x,sp.z,sp.h,curShape,hAt(sp.x,sp.z));stuckT=0;kickT=-1;airT=null;toast('Tillbaka på banan')}}
   if(impact>9&&!bail)startBail();
   // tricks: integrate rotation while airborne, judge the landing
   // flips only after the throttle has been released once in the air, so holding W over a ramp does not flip you

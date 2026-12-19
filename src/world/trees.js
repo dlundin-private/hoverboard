@@ -49,6 +49,30 @@ function cactus() {
   return mergeGeometries([col, ...arm(1, 0.45, 0.3), ...arm(-1, 0.6, 0.22)]);
 }
 
+// bare winter crown: tapered limbs from the top of the trunk, each with a few twigs (unit crown space)
+function bareCrown(seed, spread, up) {
+  let a = seed >>> 0; const rnd = () => { a = (a * 1664525 + 1013904223) >>> 0; return a / 4294967296; };
+  const parts = [], Y = new THREE.Vector3(0, 1, 0);
+  const limb = (from, to, r0, r1) => {
+    const d = new THREE.Vector3().subVectors(to, from), L = d.length();
+    const g = strip(new THREE.CylinderGeometry(r1, r0, L, 5, 1).translate(0, L / 2, 0));
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(Y, d.normalize())); g.translate(from.x, from.y, from.z); parts.push(g);
+  };
+  const base = new THREE.Vector3(0, -0.7, 0);
+  limb(new THREE.Vector3(0, -0.75, 0), new THREE.Vector3(0, 0.75, 0), 0.07, 0.025);   // leader
+  const n = 7;
+  for (let k = 0; k < n; k++) {
+    const ang = (k / n) * Math.PI * 2 + rnd() * 0.6, y0 = -0.6 + rnd() * 0.6;
+    const start = new THREE.Vector3(0, y0, 0), end = new THREE.Vector3(Math.cos(ang) * spread * (0.7 + rnd() * 0.3), y0 + up * (0.6 + rnd() * 0.5), Math.sin(ang) * spread * (0.7 + rnd() * 0.3));
+    limb(start, end, 0.05, 0.018);
+    for (let t = 0; t < 3; t++) {
+      const p = new THREE.Vector3().lerpVectors(start, end, 0.45 + t * 0.2), ta = ang + (rnd() - 0.5) * 1.6;
+      limb(p, new THREE.Vector3(p.x + Math.cos(ta) * 0.3, p.y + 0.25 + rnd() * 0.2, p.z + Math.sin(ta) * 0.3), 0.018, 0.008);
+    }
+  }
+  void base; return mergeGeometries(parts);
+}
+
 const trunkGeo = new THREE.CylinderGeometry(0.18, 0.26, 1, 6).translate(0, 0.5, 0);
 const thinTrunk = new THREE.CylinderGeometry(0.12, 0.2, 1, 6).translate(0, 0.5, 0);
 const palmTrunk = (() => { const g = new THREE.CylinderGeometry(0.13, 0.2, 1, 6, 6, true).translate(0, 0.5, 0); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const y = p.getY(i); p.setX(i, p.getX(i) + y * y * 0.35); } g.computeVertexNormals(); return g; })();
@@ -65,8 +89,11 @@ export const SPECIES = [
   { name: 'björk', trunk: thinTrunk, crown: lumpy(new THREE.IcosahedronGeometry(1, 1), 0.2, 17), ts: (s) => [0.6 * s, 4.0 * s, 0.6 * s], cy: 4.6, cs: (s) => [1.35 * s, 2.6 * s, 1.35 * s], cols: [0x6f9a3a, 0x7aa043, 0x62903a], birch: true },
   { name: 'palm', trunk: palmTrunk, crown: palmCrown(), ts: (s) => [s, 6.5 * s, s], cy: 6.5, cs: (s) => [1.3 * s, 1.3 * s, 1.3 * s], cols: [0x4f8a2c, 0x5c9431, 0x467d28], cx: 2.3 },
   { name: 'kaktus', trunk: none, crown: cactus(), ts: () => [0, 0, 0], cy: 0, cs: (s) => [1.3 * s, 3.2 * s, 1.3 * s], cols: [0x4c7a3a, 0x58864a] },
+  // leafless winter versions of broadleaf and birch (temperate and northern winters)
+  { name: 'kal lövträd', trunk: trunkGeo, crown: bareCrown(5, 1.0, 0.9), ts: (s) => [s, 2.2 * s, s], cy: 3.7, cs: (s) => [2 * s, 2.3 * s, 2 * s], cols: [0x4f4338, 0x574a3d, 0x463c33] },
+  { name: 'kal björk', trunk: thinTrunk, crown: bareCrown(8, 0.7, 1.2), ts: (s) => [0.6 * s, 4.0 * s, 0.6 * s], cy: 4.6, cs: (s) => [1.35 * s, 2.6 * s, 1.35 * s], cols: [0x5a3e33, 0x6a4a3a, 0x4e3a30], birch: true },
 ];
-export const SP = { broad: 0, spruce: 1, pine: 2, birch: 3, palm: 4, cactus: 5 };
+export const SP = { broad: 0, spruce: 1, pine: 2, birch: 3, palm: 4, cactus: 5, bareBroad: 6, bareBirch: 7 };
 
 // the world's large dry regions as rough lat/lon boxes [lat0, lat1, lon0, lon1]
 const ARID = [

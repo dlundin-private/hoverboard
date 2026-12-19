@@ -79,7 +79,10 @@ export function buildPhysics(W, terrain) {
 
   // walls around the world
   const m = 9, x0 = W.minX - m, x1 = W.maxX + m, z0 = W.minZ - m, z1 = W.maxZ + m;
-  const wall = (cx, cz, hx, hz) => world.createCollider(RAPIER.ColliderDesc.cuboid(hx, 40, hz).setTranslation(cx, 0, cz).setCollisionGroups(GROUP_WORLD).setFriction(0.1));
+  // tall enough to cover the whole terrain: on a mountain the ground can be hundreds of metres above zero
+  let lo = 0, hi = 0; if (terrain) for (const v of terrain.heights) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  const wy = (lo + hi) / 2, whh = (hi - lo) / 2 + 60;
+  const wall = (cx, cz, hx, hz) => world.createCollider(RAPIER.ColliderDesc.cuboid(hx, whh, hz).setTranslation(cx, wy, cz).setCollisionGroups(GROUP_WORLD).setFriction(0.1));
   wall(x0 - 1, (z0 + z1) / 2, 1, (z1 - z0) / 2 + 2); wall(x1 + 1, (z0 + z1) / 2, 1, (z1 - z0) / 2 + 2);
   wall((x0 + x1) / 2, z0 - 1, (x1 - x0) / 2 + 2, 1); wall((x0 + x1) / 2, z1 + 1, (x1 - x0) / 2 + 2, 1);
 
