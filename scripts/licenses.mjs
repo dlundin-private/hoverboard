@@ -24,6 +24,7 @@ for (const l of libs) {
   catch { if (!l.mit) throw new Error('no LICENSE for ' + l.pkg); lic = MIT(l.mit); }
   out += `${'='.repeat(72)}\n${l.name} ${pj.version} — ${pj.license} — ${l.url}\n${'='.repeat(72)}\n\n${lic.trim()}\n\n`;
 }
+out += `${'='.repeat(72)}\nRider model: Universal Base Characters by Quaternius — CC0 1.0 — https://quaternius.com\n`;
 out += `${'='.repeat(72)}\nMap data © OpenStreetMap contributors, ODbL — https://www.openstreetmap.org/copyright\nElevation: Terrain Tiles (Mapzen / AWS Open Data) — https://registry.opendata.aws/terrain-tiles/\n`;
 mkdirSync('public', { recursive: true });
 writeFileSync('public/licenses.txt', out);

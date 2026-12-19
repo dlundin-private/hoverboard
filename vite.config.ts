@@ -54,7 +54,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,png,svg,txt,wasm,webmanifest}'],
+        globPatterns: ['**/*.{js,css,html,png,svg,txt,wasm,webmanifest,gltf,bin}'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,   // the physics engine is a large file
         navigateFallback: 'index.html',
         runtimeCaching: [

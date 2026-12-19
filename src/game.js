@@ -14,6 +14,7 @@ import { initMinimap, setMapWorld, showMinimap, drawMinimap, mapLayer } from './
 import { openEditor } from './ui/editor.js';
 import * as Perf from './dev/perf.js';
 import { createPost } from './render/post.js';
+import { loadRiderModel } from './board/riderModel.js';
 // three-mesh-bvh (MIT): a bounding volume tree on the houses, so the chase camera can ray-test them every frame
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 THREE.BufferGeometry.prototype.computeBoundsTree=computeBoundsTree;THREE.BufferGeometry.prototype.disposeBoundsTree=disposeBoundsTree;
@@ -935,6 +936,8 @@ const suitMat=new THREE.MeshLambertMaterial({color:cfg.suit}),skin=new THREE.Mes
 const visor=new THREE.MeshStandardMaterial({color:0x101418,roughness:0.15,metalness:0.8});
 // the rider stands sideways (left foot forward) and is animated every frame
 const RIDER=createRider({suit:suitMat,skin,helm:helmMat,visor,shoe:new THREE.MeshLambertMaterial({color:0x26282c})});rider.add(RIDER.root);
+// the rider's body (Quaternius, CC0), driven by the skeleton above; the box rider shows until it has loaded
+let riderModel=null;loadRiderModel(RIDER,{suit:suitMat,helm:helmMat,visor}).then(m=>{riderModel=m}).catch(e=>console.warn('rider model',e));
 let leanS=0,latA=0,lastV={h:0,vx:0,vy:0,vz:0},accW=new THREE.Vector3(),_balQ=new THREE.Quaternion(),_ua=new THREE.Vector3(),kickT=-1,touchT=0,safeT=0,safePos=null,stuckT=0;
 
 function buildBoard(){
@@ -2107,6 +2110,7 @@ function frame(t){
   if(import.meta.env.DEV&&window.__hkCam)window.__hkCam(camera,board);
   sky.position.copy(camera.position);
   if(state==='menu'||state==='garage')placeSun(state==='garage'?P.x:0,0,state==='garage'?P.z:0);else placeSun(P.x+Math.sin(P.h)*25,P.gy,P.z+Math.cos(P.h)*25);
+  if(riderModel)riderModel.update();
   lodTick();
   {const endR=Perf.mark('render');if(POST.on&&!benchLock)POST.render(dt);else renderer.render(scene,camera);endR()}
   Perf.frameEnd(renderer,rawDt);
@@ -2116,7 +2120,7 @@ requestAnimationFrame(frame);
 if(/[?&]perf=1/.test(location.search)){Perf.enableGpu(renderer);Perf.showOverlay(()=>({träd:W&&W.trees?W.trees.length:0,kroppar:Phys.colliderCount(),skugga:shadowLvl,gräs:grassQ,pr:prNow}))}
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&AC)AC.suspend();else if(AC&&state!=='menu')AC.resume()});
 // debugging in development mode
-if(import.meta.env.DEV)window.__hk={P,get W(){return W},get state(){return state},keys,Phys,get shape(){return curShape},cfg,renderer,sun,scene,camera,RIDER,board,startBail,get bail(){return bail},get POST(){return POST},unlockBench(){benchLock=false}};
+if(import.meta.env.DEV)window.__hk={P,get W(){return W},get state(){return state},keys,Phys,get shape(){return curShape},cfg,renderer,sun,scene,camera,RIDER,get riderModel(){return riderModel},board,startBail,get bail(){return bail},get POST(){return POST},unlockBench(){benchLock=false}};
 // dev only: benchmark. Builds a saved place from tests/fixtures/<name>.json with fixed settings, renders
 // two fixed views for exact counts, then rides on autopilot along the generated route and records every frame.
 if(import.meta.env.DEV)window.__hkBench=async(name,rideSec=8,steps=480)=>{

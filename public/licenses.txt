@@ -511,5 +511,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
+Rider model: Universal Base Characters by Quaternius — CC0 1.0 — https://quaternius.com
+========================================================================
 Map data © OpenStreetMap contributors, ODbL — https://www.openstreetmap.org/copyright
 Elevation: Terrain Tiles (Mapzen / AWS Open Data) — https://registry.opendata.aws/terrain-tiles/
