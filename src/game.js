@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as Phys from './physics/rapier.js';
 import * as Places from './world/places.js';
+import * as Backend from './net/backend.js';
 import { fillGardens } from './world/gardens.js';
 import { buildHouses, facadeMaterial } from './world/buildings.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -599,19 +600,20 @@ function buildWorldFromData(d,key){
   for(const g of fg.plots)B.regions.push({x0:Math.max(g.bb.x0,minX),x1:Math.min(g.bb.x1,maxX),z0:Math.max(g.bb.z0,minZ),z1:Math.min(g.bb.z1,maxZ),poly:g.poly,s:sp,h0:0.7,h1:1.3,hue:0.23});
   for(const g of fg.fields)B.regions.push({...g,s:sp*1.15,h0:0.65,h1:1.3,hue:0.19});
   // quick race: rings on the streets
-  let route=[],start;
+  let route=[],start,pool=[];
+  // a route of long straights between free points on the streets (also used for the area's generated tracks)
+  const genRouteFrom=(rr,legs)=>{if(pool.length<8)return null;const pick=a=>a[Math.floor(rr()*a.length)];const s=pick(pool);let cur=s;const used=[s],rt=[];
+    for(let leg=0;leg<legs;leg++){const cand=pool.filter(q=>{const dd=Math.hypot(q.x-cur.x,q.z-cur.z);return dd>70&&dd<260&&used.every(u=>Math.hypot(u.x-q.x,u.z-q.z)>50)});
+      if(!cand.length)break;cur=pick(cand);used.push(cur);rt.push({x:cur.x,z:cur.z})}
+    return{start:{x:s.x,z:s.z},route:rt}};
   if(roadPts.length>=8){
     const cnt=roadPts.length/2,ptAt=i=>({x:roadPts[i*2],z:roadPts[i*2+1]});
     const inside=[];for(let i=0;i<cnt;i++){const q=ptAt(i);if(inB(q.x,q.z,-15)&&B.rectFree(q.x-2,q.x+2,q.z-2,q.z+2,1.5))inside.push(q)}
-    const pool=inside.length>=8?inside:Array.from({length:cnt},(_,i)=>ptAt(i));
-    start=B.pick(pool);let cur=start;const used=[start];
-    for(let leg=0;leg<9;leg++){
-      const cand=pool.filter(q=>{const dd=Math.hypot(q.x-cur.x,q.z-cur.z);return dd>70&&dd<260&&used.every(u=>Math.hypot(u.x-q.x,u.z-q.z)>50)});
-      if(!cand.length)break;cur=B.pick(cand);used.push(cur);route.push({x:cur.x,z:cur.z});
-    }
+    pool=inside.length>=8?inside:Array.from({length:cnt},(_,i)=>ptAt(i));
+    const g=genRouteFrom(rnd,9);start=g.start;route=g.route;
   }
   if(route.length<2){start={x:(minX+maxX)/2,z:(minZ+maxZ)/2};route=[0,1,2,3].map(k=>({x:start.x+Math.cos(k*1.6)*Math.min(120,(maxX-minX)/3),z:start.z+Math.sin(k*1.6)*Math.min(120,(maxZ-minZ)/3)}))}
-  return finishWorld(B,route,{x:start.x,z:start.z},{label:String(d.name||'Riktig karta').slice(0,60),osm:true,mapAreas:terAreas});
+  return finishWorld(B,route,{x:start.x,z:start.z},{label:String(d.name||'Riktig karta').slice(0,60),osm:true,mapAreas:terAreas,lat0:d.lat0,lon0:d.lon0,roadPool:pool,genRouteFrom});
 }
 
 function routeLength(route,start){let len=0,prev=start;for(const p of route){len+=Math.hypot(p.x-prev.x,p.z-prev.z);prev=p}return len}
@@ -1129,7 +1131,10 @@ function renderEdgePick(box){
 }
 
 // ---------- shared courses and leaderboards
-const Net={mode:'local',db:null,user:null,assets:null,me:'local',isOwner:false,canWrite:true,tracks:[],runs:{},worlds:[],names:{},loaded:false,slow:false,err:null};
+// With a Supabase project configured (src/net/config.js) tracks and runs are shared with everyone;
+// otherwise they stay on this device. Net.tracks holds the current world's tracks in local metres.
+// Net.runs holds each player's best per track and edge: {uid: {t: {trackId: {edge: {total, segs, shape, at}}}}}.
+const Net={mode:'local',me:'local',isOwner:false,canWrite:true,tracks:[],runs:{},plays:{},worlds:[],names:{},popular:[],loaded:false,slow:false,err:null,areaKey:null};
 const worldCache=new Map();
 function cleanWorld(id,d){if(!d||typeof d.name!=='string')return null;return{id,name:d.name.slice(0,40),asset:typeof d.asset==='string'&&/^[0-9a-f]{32}$/.test(d.asset)?d.asset:null,created:typeof d.created==='number'?d.created:0,stats:d.stats&&typeof d.stats==='object'?d.stats:{},author:typeof d.author==='string'?d.author:'',local:!!d.local}}
 function localWorlds(){try{const a=JSON.parse(store.get('hk-worlds')||'[]');return(Array.isArray(a)?a:[]).map(w=>cleanWorld(w.id,Object.assign({},w,{local:true}))).filter(Boolean)}catch(e){return[]}}
@@ -1156,45 +1161,77 @@ function cleanTrack(id,d){
     author:typeof d.author==='string'?d.author:'',created:num(d.created)?d.created:0,len:num(d.len)?d.len:routeLength(rings,d.start)};
 }
 function segEnds(tr){return[...tr.splits,tr.rings.length-1]}
+// geographic frame of a real place: local metres <-> latitude/longitude
+function geoFrame(){if(!W||!W.osm||!isFinite(W.lat0))return null;const kx=Math.cos(W.lat0*Math.PI/180)*111320,kz=110540;
+  return{toLL:(x,z)=>[+(W.lat0-z/kz).toFixed(7),+(W.lon0+x/kx).toFixed(7)],toXZ:(lat,lon)=>({x:+((lon-W.lon0)*kx).toFixed(2),z:+(-(lat-W.lat0)*kz).toFixed(2)})}}
+function worldBox(){const g=geoFrame();if(!g)return null;const[a,b]=g.toLL(W.minX,W.minZ),[c,d]=g.toLL(W.maxX,W.maxZ);return{minLat:Math.min(a,c),maxLat:Math.max(a,c),minLon:Math.min(b,d),maxLon:Math.max(b,d)}}
+function rowToTrack(row){
+  const g=row.world_key?null:geoFrame(),P2=p=>g?g.toXZ(p[0],p[1]):{x:p[0],z:p[1]},st=P2(row.start);
+  const t=cleanTrack(row.id,{name:row.name,world:row.world_key||W.seed,worldLabel:row.place||String(W.label||''),start:{x:st.x,z:st.z,h:row.start[2]},
+    rings:(row.rings||[]).map(P2),splits:row.splits||[],segNames:row.seg_names||[],author:row.author||'',created:Date.parse(row.created_at)||0,len:row.len_m});
+  if(t)t.kind=row.kind;return t}
+function trackToRow(tr,kind){
+  const g=geoFrame(),base={name:tr.name.slice(0,40),kind,place:String(W.label||'').slice(0,60),splits:tr.splits,seg_names:tr.segNames,len_m:Math.max(1,Math.round(tr.len))};
+  if(!g)return{...base,world_key:String(W.seed).slice(0,60),start:[tr.start.x,tr.start.z,tr.start.h??null],rings:tr.rings.map(p=>[p.x,p.z])};
+  const st=g.toLL(tr.start.x,tr.start.z),rings=tr.rings.map(p=>g.toLL(p.x,p.z)),all=[st,...rings];
+  return{...base,start:[st[0],st[1],tr.start.h??null],rings,min_lat:Math.min(...all.map(p=>p[0])),max_lat:Math.max(...all.map(p=>p[0])),min_lon:Math.min(...all.map(p=>p[1])),max_lon:Math.max(...all.map(p=>p[1]))}}
+// each player's best total and best segments per track and edge, and plays in the last 21 days
+function addRun(runs,plays,r,since){
+  const u=(runs[r.user_id]||(runs[r.user_id]={t:{}})).t,e=u[r.track_id]||(u[r.track_id]={}),cur=e[r.edge];
+  if(!cur)e[r.edge]={total:r.total,segs:[...(r.segs||[])],shape:r.shape,at:Date.parse(r.created_at)||Date.now()};
+  else{if(r.total<cur.total){cur.total=r.total;cur.shape=r.shape}(r.segs||[]).forEach((v,i)=>{if(ok(v)&&(!ok(cur.segs[i])||v<cur.segs[i]))cur.segs[i]=v})}
+  if((Date.parse(r.created_at)||Date.now())>since)plays[r.track_id]=(plays[r.track_id]||0)+1}
 function loadLocal(){
-  try{const a=JSON.parse(store.get('hk-tracks')||'[]');Net.tracks=(Array.isArray(a)?a:[]).map(d=>cleanTrack(d.id,d)).filter(Boolean)}catch(e){Net.tracks=[]}
+  try{const a=JSON.parse(store.get('hk-tracks')||'[]');Net.allLocal=(Array.isArray(a)?a:[]).map(d=>cleanTrack(d.id,d)).filter(Boolean)}catch(e){Net.allLocal=[]}
   try{Net.runs=JSON.parse(store.get('hk-runs')||'{}')||{}}catch(e){Net.runs={}}
+  localArea();
 }
+function localArea(){Net.tracks=(Net.allLocal||[]).filter(t=>t.world===W.seed)}
 async function initNet(){
-  let db=null;
-  try{db=window.claude&&window.claude.use?await window.claude.use('db'):null}catch(e){db=null}
-  if(!db){loadLocal();Net.loaded=true;netChanged();renderWorldPick();return}
-  Net.mode='shared';Net.db=db;Net.me=null;
-  try{Net.user=await window.claude.use('user')}catch(e){Net.user=null}
-  if(Net.user){try{Net.me=await Net.user.id();Net.isOwner=(await Net.user.isOwner())??false;const c=await Net.user.can('data.write');Net.canWrite=c!==false}catch(e){}}
-  const timer=setTimeout(()=>{if(!Net.loaded){Net.slow=true;netChanged()}},10000);
-  db.collection('tracks').onSnapshot(s=>{
-    Net.tracks=s.docs.filter(d=>d.exists).map(d=>cleanTrack(d.id,d.data())).filter(Boolean);
-    if(!s.metadata.fromCache){Net.loaded=true;Net.slow=false;clearTimeout(timer)}
-    resolveNames();netChanged();
-  },e=>{Net.err=e&&e.code||'error';Net.loaded=true;clearTimeout(timer);netChanged()});
-  try{Net.assets=await window.claude.use('assets')}catch(e){Net.assets=null}
-  db.collection('worlds').onSnapshot(s=>{Net.worlds=s.docs.filter(d=>d.exists).map(d=>cleanWorld(d.id,d.data())).filter(Boolean);renderWorldPick()},()=>{});
-  db.collection('runs').onSnapshot(s=>{
-    const r={};for(const d of s.docs)if(d.exists)r[d.id]=d.data();Net.runs=r;resolveNames();netChanged();
-  },e=>{Net.err=e&&e.code||'error';netChanged()});
+  if(!Backend.enabled){loadLocal();Net.loaded=true;netChanged();renderWorldPick();return}
+  try{Net.me=await Backend.connect();Net.mode='shared';Net.isOwner=await Backend.isAdmin().catch(()=>false);
+    const mine=await Backend.names([Net.me]).catch(()=>[]);if(mine[0])Net.names[Net.me]=mine[0].name||''}
+  catch(e){Net.mode='local';Net.err='auth';loadLocal();Net.loaded=true;netChanged();return}
+  await loadArea();
 }
-const namePending=new Set();
-function resolveNames(){
-  if(!Net.user)return;
-  const ids=new Set([...Net.tracks.map(t=>t.author),...Object.keys(Net.runs)]);
-  const need=[...ids].filter(id=>id&&!(id in Net.names)&&!namePending.has(id));
-  if(!need.length)return;need.forEach(id=>namePending.add(id));
-  Net.user.profiles(need).then(ps=>{for(const id of need){Net.names[id]=(ps&&ps[id]&&ps[id].name)||'';namePending.delete(id)}netChanged()}).catch(()=>need.forEach(id=>namePending.delete(id)));
+// Loads the tracks of the current world. A real place that has fewer than three tracks fitting
+// inside it gets generated ones (short, medium, long) - shared, so they are made only once per area.
+let areaLoading=null;
+async function loadArea(){
+  if(!W)return;
+  if(Net.mode!=='shared'){localArea();netChanged();return}
+  const key=(W.osm?'geo:':'')+W.seed;if(areaLoading&&Net.areaKey===key)return areaLoading;
+  Net.areaKey=key;Net.loaded=false;netChanged();
+  areaLoading=(async()=>{try{
+    const box=worldBox();let rows=box?await Backend.tracksInBox(box):await Backend.tracksForWorld(W.seed);
+    if(box&&rows.length<3&&W.genRouteFrom)rows=rows.concat(await autoTracks(3-rows.length,rows.length));
+    if(Net.areaKey!==key)return;
+    Net.tracks=rows.map(rowToTrack).filter(Boolean);
+    const runs={},plays={},since=Date.now()-21*864e5;for(const r2 of await Backend.runsFor(Net.tracks.map(t=>t.id)))addRun(runs,plays,r2,since);
+    Net.runs=runs;Net.plays=plays;
+    const ids=[...new Set([...Net.tracks.map(t=>t.author),...Object.keys(runs)])].filter(id=>id&&!(id in Net.names));
+    for(const p of await Backend.names(ids))Net.names[p.id]=p.name||'';
+    Net.popular=await Backend.popular(21,10).catch(()=>[]);Net.err=null;
+  }catch(e){Net.err=e&&e.message||'error'}
+  Net.loaded=true;areaLoading=null;netChanged()})();
+  return areaLoading;
+}
+async function autoTracks(n,have){
+  const rr=rngFrom(hashStr(W.seed+':auto:'+have)),sizes=[['kort',5],['mellan',8],['lång',12]],out=[];
+  for(let k=0;k<n;k++){const[label,legs]=sizes[(have+k)%3],g=W.genRouteFrom(rr,legs);if(!g||g.route.length<3)continue;
+    const rings=g.route.map(p=>({x:+p.x.toFixed(2),z:+p.z.toFixed(2)})),splits=[];for(let i=2;i<rings.length-1;i+=3)splits.push(i);
+    const tr={name:String(W.label||'Banan').slice(0,30)+', '+label,start:{x:g.start.x,z:g.start.z,h:null},rings,splits,segNames:[...splits,0].map((_,i)=>'Del '+(i+1)),len:routeLength(rings,g.start)};
+    try{out.push(await Backend.insertTrack(trackToRow(tr,'auto')))}catch(e){}}
+  return out;
 }
 const nameOf=uid=>uid===Net.me?'Du':(Net.names[uid]||'Någon');
 function netChanged(){
   const n=Net.tracks.length;
   let note;
-  if(Net.mode==='local')note='Banor och tider sparas bara på den här enheten.';
+  if(Net.mode==='local')note=Net.err==='auth'?'Kunde inte ansluta, så banor och tider sparas bara på den här enheten.':'Banor och tider sparas bara på den här enheten.';
   else if(Net.err)note='Banorna kunde inte hämtas just nu.';
-  else if(!Net.loaded)note=Net.slow?'Banorna går inte att nå just nu. Det som visas kan vara gammalt.':'Hämtar banor…';
-  else note=(n?n+(n===1?' bana. ':' banor. '):'Inga banor än. ')+'Alla du delar spelet med ser samma banor och topplistor.'+(Net.canWrite?'':' Du kan se banor men inte spara egna.');
+  else if(!Net.loaded)note='Hämtar banor…';
+  else note=(n?n+(n===1?' bana här. ':' banor här. '):'Inga banor här än. ')+'Alla spelare ser samma banor och topplistor. Mest spelade senaste 21 dagarna står först.';
   $('netNote').textContent=note;
   if(!tracksUI.classList.contains('hidden'))renderTracks();
   if(!detailUI.classList.contains('hidden'))renderDetail();
@@ -1213,24 +1250,23 @@ function lboard(tr,filter,seg){
   }
   return rows.sort((a,b)=>a.t-b.t);
 }
-let writeChain=Promise.resolve();
 function saveRun(tid,edge,entry){
-  if(Net.mode==='local'){const me=Net.runs.local||(Net.runs.local={t:{}});me.t=me.t||{};(me.t[tid]=me.t[tid]||{})[edge]=entry;store.set('hk-runs',JSON.stringify(Net.runs));netChanged();return}
-  if(!Net.me||!Net.canWrite)return;
-  writeChain=writeChain.then(async()=>{
-    const ref=Net.db.doc('runs/'+Net.me),body={t:{[tid]:{[edge]:entry}}};
-    try{let has=!!Net.runs[Net.me];if(!has){const s=await ref.get();has=s.exists}if(has)await ref.update(body);else await ref.set(body)}
-    catch(e){toast('Tiden kunde inte sparas',true)}
-  });
+  const me=Net.runs.local||(Net.runs.local={t:{}});me.t=me.t||{};(me.t[tid]=me.t[tid]||{})[edge]=entry;store.set('hk-runs',JSON.stringify(Net.runs));netChanged();
+}
+// shared mode: every finished run is stored (leaderboards and play counts come from these)
+function recordRun(tid,edge,total,segs){
+  const row={track_id:tid,edge,shape:cfg.shape,total:+total.toFixed(3),segs:segs.map(v=>ok(v)?+v.toFixed(3):null)};
+  addRun(Net.runs,Net.plays,{...row,user_id:Net.me,created_at:new Date().toISOString()},Date.now()-21*864e5);netChanged();
+  Backend.insertRun(row).catch(()=>toast('Tiden kunde inte sparas',true));
 }
 async function saveTrack(tr){
-  const data={name:tr.name,world:tr.world,worldLabel:tr.worldLabel,start:tr.start,rings:tr.rings,splits:tr.splits,segNames:tr.segNames,author:Net.me||'',created:Date.now(),len:Math.round(tr.len)};
-  if(Net.mode==='local'){const t=cleanTrack(tr.id,data);Net.tracks.push(t);store.set('hk-tracks',JSON.stringify(Net.tracks));netChanged();return true}
-  try{await Net.db.collection('tracks').doc(tr.id).set(data);return true}catch(e){return false}
+  if(Net.mode==='local'){const data={name:tr.name,world:tr.world,worldLabel:tr.worldLabel,start:tr.start,rings:tr.rings,splits:tr.splits,segNames:tr.segNames,author:'local',created:Date.now(),len:Math.round(tr.len)};
+    const t=cleanTrack(tr.id,data);(Net.allLocal=Net.allLocal||[]).push(t);store.set('hk-tracks',JSON.stringify(Net.allLocal));localArea();netChanged();return tr.id}
+  try{const t=rowToTrack(await Backend.insertTrack(trackToRow(tr,'user')));Net.tracks.push(t);netChanged();return t.id}catch(e){return false}
 }
 async function deleteTrack(id){
-  if(Net.mode==='local'){Net.tracks=Net.tracks.filter(t=>t.id!==id);store.set('hk-tracks',JSON.stringify(Net.tracks));netChanged();return}
-  try{await Net.db.doc('tracks/'+id).delete()}catch(e){toast('Banan kunde inte tas bort',true)}
+  if(Net.mode==='local'){Net.allLocal=(Net.allLocal||[]).filter(t=>t.id!==id);store.set('hk-tracks',JSON.stringify(Net.allLocal));localArea();netChanged();return}
+  try{await Backend.deleteTrack(id);Net.tracks=Net.tracks.filter(t=>t.id!==id);netChanged()}catch(e){toast('Banan kunde inte tas bort',true)}
 }
 
 function showOnly(el){for(const o of[menu,result,garage,tracksUI,detailUI,saveUI,$('importDlg')])o.classList.toggle('hidden',o!==el)}
@@ -1283,11 +1319,11 @@ async function findPlace(){
   $('iFind').disabled=false;
 }
 let fetching=false;
-async function fetchPlace(h){
+async function fetchPlace(h,halfSize){
   if(fetching)return;fetching=true;const st=$('iStatus'),box=$('iHits');
   for(const b of box.querySelectorAll('button'))b.disabled=true;
   try{
-    const half=+$('iSize').value||450,name=h.short.slice(0,40);
+    const half=halfSize||+$('iSize').value||450,name=h.short.slice(0,40);
     const{txt,bounds}=await Places.fetchOSM(h.lat,h.lon,half,m=>st.textContent=m);
     st.textContent='Läser kartan…';await new Promise(r=>setTimeout(r,20));
     const osm=parseOSM(txt);osm.bounds=bounds;
@@ -1300,15 +1336,21 @@ async function fetchPlace(h){
   finally{fetching=false;for(const b of box.querySelectorAll('button'))b.disabled=false}
 }
 $('iFind').onclick=findPlace;$('iSearch').addEventListener('keydown',e=>{if(e.key==='Enter')findPlace()});$('iCancel').onclick=()=>showMenu();
+// opens the world a popular track belongs to, then its track list
+async function travelTo(p){
+  if(p.world_key){if(p.world_key==='lekplats')selWorld='lek';else{selWorld='gen';$('seed').value=p.world_key}store.set('hk-world',selWorld);renderWorldPick();await prepareWorld(currentKey(),true);openTracks();return}
+  const lat=(p.min_lat+p.max_lat)/2,lon=(p.min_lon+p.max_lon)/2,span=Math.max((p.max_lat-p.min_lat)*110540,(p.max_lon-p.min_lon)*Math.cos(lat*Math.PI/180)*111320);
+  openImport();await fetchPlace({lat,lon,short:p.place||p.name},clamp(span/2+150,300,620));openTracks();
+}
 function openTracks(){clearRec();state='menu';showOnly(tracksUI);hud.classList.add('hidden');status.classList.add('hidden');touchUI.classList.add('hidden');recBar.classList.add('hidden');
   $('recHint').textContent='Nya banor spelas in i ”'+worldName(currentKey())+'”. Byt värld i menyn.';renderTracks();netChanged()}
 function renderTracks(){
   const list=$('trackList');list.innerHTML='';
-  const ts=Net.tracks.slice().sort((a,b)=>b.created-a.created);
+  const ts=Net.tracks.slice().sort((a,b)=>(Net.plays[b.id]||0)-(Net.plays[a.id]||0)||b.created-a.created);
   for(const tr of ts){
     const b=mkE('button','titem');
     const l=mkE('div');l.appendChild(mkE('b',null,tr.name));
-    l.appendChild(mkE('span',null,tr.worldLabel+', '+(tr.len/1000).toFixed(1).replace('.',',')+' km, '+(tr.splits.length+1)+' segment'));b.appendChild(l);
+    const pl=Net.plays[tr.id]||0;l.appendChild(mkE('span',null,(tr.len/1000).toFixed(1).replace('.',',')+' km, '+(tr.splits.length+1)+' segment'+(pl?', '+pl+(pl===1?' åk':' åk')+' senaste 21 dagarna':'')+(tr.kind==='auto'?', föreslagen':'')));b.appendChild(l);
     const r=mkE('div','tr');const lead=lboard(tr,'alla')[0],mine=lboard(tr,'alla').find(x=>x.uid===Net.me);
     r.appendChild(mkE('b',null,lead?fmt(lead.t):'Ingen tid'));r.appendChild(mkE('span',null,lead?(lead.uid===Net.me?'Du leder':nameOf(lead.uid)+' leder'):'Bli först'));
     if(mine&&lead&&lead.uid!==Net.me)r.appendChild(mkE('span',null,'Du: '+fmt(mine.t)));
@@ -1316,6 +1358,15 @@ function renderTracks(){
   }
   if(!ts.length)list.appendChild(mkE('p','help','Spela in en bana genom att köra runt och sätta ut ringar, eller spara kvarterets föreslagna bana.'));
   $('bRec').disabled=$('bSuggest').disabled=!Net.canWrite||(Net.mode==='shared'&&!Net.me);
+  $('nameWrap').classList.toggle('hidden',Net.mode!=='shared');if(document.activeElement!==$('myName'))$('myName').value=Net.names[Net.me]||'';
+  // the most played tracks everywhere: ride here, or travel to the place
+  const pop=$('popList');pop.innerHTML='';$('popHead').classList.toggle('hidden',!(Net.mode==='shared'&&Net.popular.length));
+  for(const p of Net.mode==='shared'?Net.popular:[]){
+    const here=Net.tracks.find(t=>t.id===p.id),b=mkE('button','titem');const l=mkE('div');l.appendChild(mkE('b',null,p.name));
+    l.appendChild(mkE('span',null,(p.place||'')+(p.place?', ':'')+(p.len_m/1000).toFixed(1).replace('.',',')+' km, '+p.plays+' åk'));b.appendChild(l);
+    const rr=mkE('div','tr');rr.appendChild(mkE('b',null,here?'Här':'Åk dit'));b.appendChild(rr);
+    b.onclick=()=>here?openDetail(p.id):travelTo(p);pop.appendChild(b);
+  }
 }
 let detailId=null,dFilter='alla',delArm=false;
 function openDetail(id){detailId=id;delArm=false;showOnly(detailUI);renderDetail()}
@@ -1400,11 +1451,11 @@ async function doSave(){
   const segNames=[...document.querySelectorAll('.segName')].map((e,i)=>e.value.trim()||('Segment '+(i+1)));
   const id='t'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
   $('sSave').disabled=true;$('sErr').textContent='Sparar…';
-  const okSave=await saveTrack({id,name:name.slice(0,40),world:rec.world,worldLabel:rec.worldLabel,start:rec.start,rings:rec.rings,splits:rec.splits,segNames,len:routeLength(rec.rings,rec.start)});
+  const newId=await saveTrack({id,name:name.slice(0,40),world:rec.world,worldLabel:rec.worldLabel,start:rec.start,rings:rec.rings,splits:rec.splits,segNames,len:routeLength(rec.rings,rec.start)});
   $('sSave').disabled=false;
-  if(!okSave){$('sErr').textContent='Banan kunde inte sparas. Försök igen.';return}
+  if(!newId){$('sErr').textContent='Banan kunde inte sparas. Försök igen.';return}
   clearRec();
-  if(Net.mode==='local'){openDetail(id)}else{detailId=id;showOnly(detailUI);$('dName').textContent=name;setTimeout(()=>renderDetail(),400)}
+  openDetail(newId);
   toast('Banan är sparad');
 }
 
@@ -1431,7 +1482,7 @@ async function prepareWorld(key,keep){
     if(!d){toast('Kartan kunde inte laddas',true);return false}
     try{buildWorldFromData(d,key)}catch(e){toast('Kartan kunde inte byggas',true);return false}
   }else if(key==='lekplats')buildPlayground();else buildWorld(key);
-  placePlayer();showAttr();return true;
+  placePlayer();showAttr();loadArea();return true;
 }
 function showAttr(){$('attr').classList.toggle('hidden',!(W&&W.osm))}
 async function startGame(m,track){
@@ -1503,7 +1554,8 @@ function finish(){
     const segs=curTrack.segNames.map((_,i)=>{const a=raceSegs[i],b=prev&&Array.isArray(prev.segs)?prev.segs[i]:null;return ok(b)&&(!ok(a)||b<=a)?b:(ok(a)?a:null)});
     const total=ok(prev&&prev.total)&&prev.total<=t?prev.total:t;
     const changed=!prev||total!==prev.total||segs.some((v,i)=>v!==(prev.segs||[])[i]);
-    if(changed)saveRun(curTrack.id,edge,{total,shape:total===t?cfg.shape:(prev.shape||cfg.shape),at:Date.now(),segs});
+    if(Net.mode==='shared')recordRun(curTrack.id,edge,t,curTrack.segNames.map((_,i)=>raceSegs[i]));
+    else if(changed)saveRun(curTrack.id,edge,{total,shape:total===t?cfg.shape:(prev.shape||cfg.shape),at:Date.now(),segs});
     const others=before.filter(r=>r.uid!==Net.me),rank=others.filter(r=>r.t<total).length+1;
     const isRec=others.length?t<others[0].t:(!prev||!ok(prev.total)||t<prev.total);
     title=isRec?'Banrekord!':(prev&&ok(prev.total)&&t<prev.total?'Personbästa!':'I mål!');
@@ -1524,7 +1576,8 @@ function finish(){
     showOnly(result);touchUI.classList.add('hidden');
   },1100);
 }
-$('bRace').onclick=()=>startGame('race');$('bFree').onclick=()=>startGame('free');$('bGarage').onclick=openGarage;$('gDone').onclick=showMenu;
+$('bRace').onclick=openTracks;$('bQuick').onclick=()=>startGame('race');
+$('myName').addEventListener('change',()=>{const v=$('myName').value.trim().slice(0,24);if(Net.mode!=='shared'||!v)return;Net.names[Net.me]=v;Backend.setName(v).then(()=>toast('Namnet är sparat')).catch(()=>toast('Namnet kunde inte sparas',true))});$('bFree').onclick=()=>startGame('free');$('bGarage').onclick=openGarage;$('gDone').onclick=showMenu;
 $('bAgain').onclick=()=>startGame(mode,curTrack);$('bMenu2').onclick=showMenu;$('bMenu').onclick=()=>{if(curTrack||state==='rec')openTracks();else showMenu()};
 $('bBoard').onclick=()=>{if(curTrack)openDetail(curTrack.id)};
 $('bTracks').onclick=openTracks;$('tClose').onclick=showMenu;$('bRec').onclick=startRecording;$('bSuggest').onclick=suggestTrack;

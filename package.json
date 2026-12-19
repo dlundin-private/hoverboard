@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
+    "@supabase/supabase-js": "^2.120.1",
     "three": "^0.187.0"
   },
   "devDependencies": {

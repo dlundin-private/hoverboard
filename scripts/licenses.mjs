@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 const libs = [
   { name: 'three.js', pkg: 'three', url: 'https://threejs.org' },
   { name: 'Rapier (rapier3d-compat)', pkg: '@dimforge/rapier3d-compat', url: 'https://rapier.rs' },
+  { name: 'supabase-js', pkg: '@supabase/supabase-js', url: 'https://supabase.com' },
 ];
 let out = 'Hoverklipp uses these open-source libraries. Their licenses follow.\n\n';
 for (const l of libs) {
