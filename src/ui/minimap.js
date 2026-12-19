@@ -59,6 +59,7 @@ export function setMapWorld(W) {
   c.fillStyle = '#7b5a4f';
   for (const o of W.obs) {
     if (o.t === 'p') { poly(o.pts); c.fill(); }
+    else if (o.t === 'r') { c.fillStyle = '#d9a45c'; poly(o.pts); c.fill(); c.fillStyle = '#7b5a4f'; }
     else if (o.t === 'b' && o.h > 2) c.fillRect(X(o.x0), Z(o.z0), (o.x1 - o.x0) * S, (o.z1 - o.z0) * S);
   }
 }
