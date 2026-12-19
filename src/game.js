@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import * as Phys from './physics/rapier.js';
 import * as Places from './world/places.js';
+import { fillGardens } from './world/gardens.js';
+import { initMinimap, setMapWorld, showMinimap, drawMinimap } from './ui/minimap.js';
 await Phys.initPhysics();
 const $=id=>document.getElementById(id);
 const clamp=(v,a,b)=>v<a?a:v>b?b:v;
@@ -140,7 +142,7 @@ function newBuilder(key,minX,maxX,minZ,maxZ){
   world=new THREE.Group();scene.add(world);
   const rnd=rngFrom(hashStr(key));
   const B={key,rnd,minX,maxX,minZ,maxZ,R:(a,b)=>a+(b-a)*rnd(),pick:a=>a[Math.floor(rnd()*a.length)],
-    obs:[],beds:[],regions:[],flowers:[],trees:[],bushes:[],hedges:[],fences:[],batches:new Map()};
+    obs:[],beds:[],regions:[],flowers:[],trees:[],bushes:[],hedges:[],fences:[],batches:new Map(),mapRects:[],mapLines:[]};
   const ox=minX-40,oz=minZ-40,onx=Math.ceil((maxX-minX+80)/OC)+1,onz=Math.ceil((maxZ-minZ+80)/OC)+1;
   Object.assign(B,{ox,oz,onx,onz,ogrid:Array.from({length:onx*onz},()=>[])});
   const ci=x=>clamp(Math.floor((x-ox)/OC),0,onx-1),cj=z=>clamp(Math.floor((z-oz)/OC),0,onz-1);
@@ -149,7 +151,8 @@ function newBuilder(key,minX,maxX,minZ,maxZ){
   B.rectFree=(x0,x1,z0,z1,m)=>{
     for(let j=cj(z0-m);j<=cj(z1+m);j++)for(let i=ci(x0-m);i<=ci(x1+m);i++)for(const o of B.ogrid[j*onx+i])if(obsOverlap(o,x0,x1,z0,z1,m))return false;
     return true};
-  B.inst=(geom,mat,x,y,z,sx,sy,sz,ry=0)=>{const k=geom.uuid+'|'+mat.uuid;let b=B.batches.get(k);if(!b){b={geom,mat,list:[]};B.batches.set(k,b)}b.list.push([x,y+hAt(x,z),z,sx,sy,sz,ry])};
+  B.inst=(geom,mat,x,y,z,sx,sy,sz,ry=0)=>{const k=geom.uuid+'|'+mat.uuid;let b=B.batches.get(k);if(!b){b={geom,mat,list:[]};B.batches.set(k,b)}b.list.push([x,y+hAt(x,z),z,sx,sy,sz,ry]);
+    if(geom===G.flat&&(mat===M.road||mat===M.walk))B.mapRects.push({x,z,sx,sz,c:mat===M.road?'r':'p'})};
   B.flat=(x0,x1,z0,z1,y,mat)=>B.inst(G.flat,mat,(x0+x1)/2,y,(z0+z1)/2,x1-x0,1,z1-z0);
   B.box=(x0,x1,z0,z1,y0,h,mat,col=true)=>{B.inst(G.box,mat,(x0+x1)/2,y0+h/2,(z0+z1)/2,x1-x0,h,z1-z0);if(col)B.addObs({t:'b',x0,x1,z0,z1,h:y0+h})};
   B.tree=(x,z,s,fixed)=>{
@@ -241,8 +244,9 @@ function finishWorld(B,route,start,extra){
   world.add(w.heads,w.stems);
   route[route.length-1].finish=true;
   w.genRoute=route;w.genStart=start;w.rings=[];setRoute(route,start);w.routeLen=routeLength(route,start);
-  w.heightAt=hAt;w.terrain=TER;
+  w.heightAt=hAt;w.terrain=TER;w.mapRects=B.mapRects;w.mapLines=B.mapLines;w.mapAreas=extra&&extra.mapAreas||[];
   Phys.buildPhysics(w,TER);
+  setMapWorld(w);
   return w;
 }
 
@@ -449,9 +453,10 @@ function buildWorldFromData(d,key){
   for(const[kind,list]of Object.entries(areaGeo)){const g=mergeGeos(list);g._own=true;const m=new THREE.Mesh(g,AREA[kind][0]);world.add(m)}
   if(TER)world.add(terrainMesh(terAreas,minX,maxX,minZ,maxZ));
   // vägar
-  const roadPts=[];const rg={r:[],p:[]};
+  const roadPts=[],roadHW=[];const rg={r:[],p:[]};
   for(const r of(Array.isArray(d.roads)?d.roads:[])){
     const cls=r[0]==='r'?'r':'p',wd=clamp(+r[1]||6,1.5,20),p=validFlat(r.slice(2),4);if(!p)continue;
+    roadHW.push([wd/2,...p]);B.mapLines.push({w:wd,p,c:cls});
     const arr=rg[cls],y=(cls==='r'?0.03:0.025)+(TER?0.07:0),hw=wd/2,Y=(x,z)=>y+hAt(x,z);
     for(let i=0;i<p.length-2;i+=2){const ax=p[i],az=p[i+1],bx=p[i+2],bz=p[i+3],L=Math.hypot(bx-ax,bz-az);if(L<0.01)continue;
       const nx=-(bz-az)/L*hw,nz=(bx-ax)/L*hw;
@@ -464,14 +469,14 @@ function buildWorldFromData(d,key){
   for(const[cls,arr]of Object.entries(rg)){if(!arr.length)continue;const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(arr),3));g.computeVertexNormals();g._own=true;
     const m=new THREE.Mesh(g,cls==='r'?M.road:M.path);m.material.side=THREE.DoubleSide;m.material.polygonOffset=true;m.material.polygonOffsetFactor=-1;m.material.polygonOffsetUnits=-4;world.add(m)}
   // byggnader
-  const bl=[];
+  const bl=[],bInfo=[];
   for(const bd of(Array.isArray(d.bld)?d.bld:[])){
     const h=clamp(+bd[0]||7,2,40),p=validFlat(bd.slice(1),6);if(!p)continue;const bb=bboxOf(p);if(!inB((bb.x0+bb.x1)/2,(bb.z0+bb.z1)/2,30))continue;
     const sh=new THREE.Shape();sh.moveTo(p[0],-p[1]);for(let i=2;i<p.length;i+=2)sh.lineTo(p[i],-p[i+1]);
     let base=0;if(TER){base=1e9;for(let i=0;i<p.length;i+=2)base=Math.min(base,hAt(p[i],p[i+1]));base-=0.3}
     try{const g=new THREE.ExtrudeGeometry(sh,{depth:h,bevelEnabled:false,curveSegments:1});g.rotateX(-Math.PI/2);g.translate(0,base,0);
       tmpC.setHex(B.pick([0x8e2b1f,0xe2c36b,0xefebe2,0xa8c2d6,0xb3ada4,0xd9cdb4,0x9c4a32]));g._col=[tmpC.r,tmpC.g,tmpC.b];tmpC.setHex(B.pick([0x3b3e44,0x4a4644,0x6b2f24,0x55585e]));g._roof=[tmpC.r,tmpC.g,tmpC.b];bl.push(g)}catch(e){continue}
-    B.addObs({t:'p',pts:p,h,y0:base,x0:bb.x0,x1:bb.x1,z0:bb.z0,z1:bb.z1});
+    B.addObs({t:'p',pts:p,h,y0:base,x0:bb.x0,x1:bb.x1,z0:bb.z0,z1:bb.z1});bInfo.push({p,bb,area:polyArea(p),h});
   }
   if(bl.length){const g=mergeGeos(bl,true);g._own=true;world.add(new THREE.Mesh(g,M.bld))}
   // häckar, staket, murar
@@ -482,9 +487,13 @@ function buildWorldFromData(d,key){
   const tr=validFlat(Array.isArray(d.trees)?d.trees:[],0)||[];
   for(let i=0;i+1<tr.length;i+=2){const x=tr[i],z=tr[i+1];if(inB(x,z)&&B.rectFree(x,x,z,z,1.2))B.tree(x,z,R(0.75,1.5))}
   for(const ln of(Array.isArray(d.rows)?d.rows:[])){const p=validFlat(ln,4);if(!p)continue;for(let i=0;i<p.length-2;i+=2){const L=Math.hypot(p[i+2]-p[i],p[i+3]-p[i+1]);for(let s=0;s<L;s+=8){const x=p[i]+(p[i+2]-p[i])*s/L,z=p[i+1]+(p[i+3]-p[i+1])*s/L;if(inB(x,z)&&B.rectFree(x,x,z,z,1.5))B.tree(x,z,R(0.8,1.4))}}}
-  // högt gräs i gröna ytor, glesare om det är mycket
-  const sp=clamp(Math.sqrt(grassA/85000),0.78,1.8);
+  // trädgårdar och öppen mark som OpenStreetMap inte har med
+  const fg=fillGardens(B,{minX,maxX,minZ,maxZ,pip,roads:roadHW,blds:bInfo,blocked:terAreas,isSea:(x,z)=>!!TER&&hAt(x,z)<TER.sea});
+  // högt gräs i gröna ytor och trädgårdar, glesare ju mer det är (ca 90 000 tuvor)
+  const sp=clamp(Math.sqrt((grassA+fg.plotA+fg.fieldA*0.45)/90000),0.78,2.2);
   for(const g of grassPolys)B.regions.push({x0:Math.max(g.bb.x0,minX),x1:Math.min(g.bb.x1,maxX),z0:Math.max(g.bb.z0,minZ),z1:Math.min(g.bb.z1,maxZ),poly:g.p,s:sp,h0:0.7,h1:1.4,hue:0.21});
+  for(const g of fg.plots)B.regions.push({x0:Math.max(g.bb.x0,minX),x1:Math.min(g.bb.x1,maxX),z0:Math.max(g.bb.z0,minZ),z1:Math.min(g.bb.z1,maxZ),poly:g.poly,s:sp,h0:0.7,h1:1.3,hue:0.23});
+  for(const g of fg.fields)B.regions.push({...g,s:sp*1.5,h0:0.6,h1:1.2,hue:0.19});
   // snabbtävling: ringar på gatorna
   let route=[],start;
   if(roadPts.length>=8){
@@ -498,7 +507,7 @@ function buildWorldFromData(d,key){
     }
   }
   if(route.length<2){start={x:(minX+maxX)/2,z:(minZ+maxZ)/2};route=[0,1,2,3].map(k=>({x:start.x+Math.cos(k*1.6)*Math.min(120,(maxX-minX)/3),z:start.z+Math.sin(k*1.6)*Math.min(120,(maxZ-minZ)/3)}))}
-  return finishWorld(B,route,{x:start.x,z:start.z},{label:String(d.name||'Riktig karta').slice(0,60),osm:true});
+  return finishWorld(B,route,{x:start.x,z:start.z},{label:String(d.name||'Riktig karta').slice(0,60),osm:true,mapAreas:terAreas});
 }
 
 function routeLength(route,start){let len=0,prev=start;for(const p of route){len+=Math.hypot(p.x-prev.x,p.z-prev.z);prev=p}return len}
@@ -1393,6 +1402,7 @@ $('seed').addEventListener('input',()=>{showBest()});$('seed').addEventListener(
 $('seed').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('seed').blur();startGame('race')}});
 
 // ---------- huvudloop
+initMinimap(store);
 buildWorld($('seed').value);placePlayer();renderWorldPick();showBest();refreshTiers();initNet().then(()=>{renderWorldPick();showBest();if(currentKey()!==W.seed)prepareWorld(currentKey(),true)});
 let last=performance.now(),fovNow=62,farOn=null;const perf={acc:0,n:0,win:0,fps:60,good:0};let showFps=store.get('hk-fps')!=='0';
 function frame(t){
@@ -1487,12 +1497,14 @@ function frame(t){
     const cls=tier?(tier[0]==='big'?'chip hot':'chip on'):(touchedGrass&&playing?'chip slow':'chip');
     if(status.className!==cls)status.className=cls;
     setText(stText,tier?tier[1]:(touchedGrass&&playing?'För sakta, gräset bromsar':(!P.grounded?'I luften':'Klipper från '+Math.round(TIER.grass*3.6)+' km/h')));
+    drawMinimap(P,W.route,state==='race'||state==='countdown'?cpIdx:-1);
     $('boostBar').style.transform='scaleX('+P.boost.toFixed(3)+')';
     const fill=$('spdFill');fill.style.transform='scaleX('+Math.min(1,sp/SPD_MAX).toFixed(3)+')';fill.style.background=tier?TIERCOL[tier[0]]:'var(--muted)';
   }
   {const fx2=$('speedfx'),play2=state==='race'||state==='free'||state==='rec'||state==='done';const o=play2?clamp((sp-22)/14,0,0.28)+(P.bst&&sp>20?0.08:0):0;
     fx2.style.opacity=o.toFixed(2);if(o>0)fx2.style.transform='rotate('+((Math.random()-0.5)*1.2).toFixed(2)+'deg) scale('+(1+Math.random()*0.03).toFixed(3)+')';
     $('fps').classList.toggle('hidden',!(showFps&&state!=='menu'))}
+  showMinimap(state!=='menu'&&state!=='garage'&&!hud.classList.contains('hidden'));
   if(toastT>0){toastT-=dt;if(toastT<=0)$('toast').style.opacity=0}
   if(AC&&windG){const won=(playing||state==='done')&&!muted;windG.gain.setTargetAtTime(won?Math.min(0.22,Math.pow(sp/30,2)*0.16):0,AC.currentTime,0.1);windF.frequency.setTargetAtTime(300+sp*55,AC.currentTime,0.1)}
   if(AC&&lGain){const lon=cfg.edge==='laser'&&(playing||state==='garage')&&!muted;lGain.gain.setTargetAtTime(lon?0.012+(active?0.03:0)+cutFlash*0.02:0,AC.currentTime,0.05);lOsc.frequency.setTargetAtTime(210+sp*6+(active?120:0),AC.currentTime,0.05)}

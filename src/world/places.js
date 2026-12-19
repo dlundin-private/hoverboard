@@ -4,8 +4,11 @@
 // samma plats inte hämtas igen.
 
 const NOMINATIM = 'https://nominatim.openstreetmap.org/search';
+// Huvudservern först (svarar snabbt med 502 när den är full), sedan speglar.
 const OVERPASS = [
   'https://overpass-api.de/api/interpreter',
+  'https://z.overpass-api.de/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
 ];
@@ -50,17 +53,18 @@ export async function fetchOSM(lat, lon, half, onStatus) {
 out body;`;
   // Servrarna är ofta fulla: prova alla, vänta sedan allt längre (2, 4, 8, 16 s) och försök igen.
   let last = null;
-  for (let round = 0; round < 5; round++) {
+  for (let round = 0; round < 4; round++) {
     if (round) {
-      const wait = 2 ** round;
+      const wait = 5 * 2 ** (round - 1); // 5, 10, 20 s
       onStatus && onStatus(`Kartservern är upptagen, försöker igen om ${wait} s…`);
       await new Promise((r) => setTimeout(r, wait * 1000));
     }
     for (const url of OVERPASS) {
       try {
-        onStatus && onStatus('Hämtar kartan…');
-        const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-        if (!r.ok) { last = new Error('Kartservern svarade ' + r.status); continue; }
+        onStatus && onStatus('Hämtar kartan från ' + new URL(url).host + '… (kan ta en halv minut)');
+        const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 75000);
+        const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ac.signal }).finally(() => clearTimeout(tm));
+        if (!r.ok) { last = new Error(r.status === 429 ? 'för många hämtningar just nu, vänta en minut' : 'kartservern svarade ' + r.status); continue; }
         const txt = await r.text();
         if (!/<osm[\s>]/.test(txt)) { last = new Error('Kartservern gav ett felmeddelande'); continue; }
         return { txt, bounds: [s, w, n, e] };
