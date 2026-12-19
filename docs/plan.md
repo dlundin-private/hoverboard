@@ -14,7 +14,11 @@
 - **Better Swedish elevation:** Lantmäteriet's elevation model needs a login, so it needs our own server or a preprocessing step. Decide together with the backend.
 - **OSM details:** courtyards (inner rings) are ignored; bridges and levels are not handled.
 
-## Open decision: backend for tracks, times and worlds
+## Backend (decided: Supabase free plan)
+Done: shared tracks per area (lat/lon), three generated tracks per real place, track picker sorted by plays in 21 days, runs, per-track leaderboards, globally most played tracks.
+Next: map editor and AR mode (walk with the phone and drop checkpoints), captcha for anonymous sign-ins, moderation UI for admins.
+
+## Original backend notes
 The prototype stored shared data in claude.ai's built-in database; outside claude.ai the game runs in local mode (localStorage), which already works.
 
 Needs:

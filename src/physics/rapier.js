@@ -11,7 +11,7 @@ export const JUMP_V = 5.6;       // upward speed when jumping, m/s (peak about 1
 export const DRAG = 0.45;        // air drag for a rider, F = ½·ρ·CdA·v² ≈ 0.45·v²
 const ROLL = 0.04;               // hover friction (linear), 1/s: a hoverboard glides far
 export const KICK_V = 4;          // below this the rider kicks the board into motion
-const A_LAT = 11;                // maximum lateral acceleration in a carve, m/s²
+const A_LAT = 17;                // maximum lateral acceleration in a carve, m/s²
 const ACC = 17;                  // motor acceleration from standstill, m/s²
 const GRIP = 5;                  // lateral grip on the ground, 1/s
 // stiff, critically damped hover springs: a tight, modern board, not a rowing boat

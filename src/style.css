@@ -139,3 +139,9 @@ input[type=file]{font-size:14px;padding:8px}
 @media (prefers-reduced-motion:reduce){#toast{transition:none}}
 #minimap{position:fixed;left:12px;top:calc(env(safe-area-inset-top,0px) + 54px);border-radius:50%;box-shadow:0 2px 10px rgba(0,0,0,.25);cursor:pointer;touch-action:none;z-index:2}
 #minimap.hidden{display:none}
+/* next ring marker: over the ring when visible, at the screen edge pointing to it otherwise */
+#ringMark{position:fixed;left:0;top:0;pointer-events:none;z-index:1;display:flex;flex-direction:column;align-items:center;gap:2px;will-change:transform}
+#ringMark.hidden{display:none}
+.rmChev{width:18px;height:18px;border-right:4px solid #fff;border-bottom:4px solid #fff;transform:rotate(45deg);filter:drop-shadow(0 0 2px rgba(255,106,26,.95)) drop-shadow(0 1px 3px rgba(0,0,0,.5))}
+#ringDist{font-size:13px;font-weight:800;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.7),0 0 6px rgba(255,106,26,.8);font-variant-numeric:tabular-nums}
+#ringMark.edge #ringDist{display:none}

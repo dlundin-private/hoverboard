@@ -804,16 +804,6 @@ buildBoard();
 
 const shadow=new THREE.Mesh(new THREE.CircleGeometry(1.15,20).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:0.3,depthWrite:false}));
 scene.add(shadow);
-// Direction arrow: a flat, thick arrow lying almost level and tilted toward the camera, with a
-// white outline, so its direction reads from behind and against grass, sky and asphalt alike.
-const arrow=new THREE.Group();scene.add(arrow);
-{const sh=new THREE.Shape([[0,1.05],[0.75,0.15],[0.3,0.15],[0.3,-0.85],[-0.3,-0.85],[-0.3,0.15],[-0.75,0.15]].map(([x,y])=>new THREE.Vector2(x,y)));
-  const g=new THREE.ExtrudeGeometry(sh,{depth:0.2,bevelEnabled:true,bevelThickness:0.04,bevelSize:0.04,bevelSegments:1});
-  g.translate(0,0,-0.1);g.rotateX(Math.PI/2);             // shape +y -> forward (+z), lying flat
-  const tilt=new THREE.Group();tilt.rotation.x=-0.45;arrow.add(tilt);arrow.userData.tilt=tilt;
-  const body=new THREE.Mesh(g,new THREE.MeshLambertMaterial({color:0xff6a1a,emissive:0x5a1800}));
-  const edge=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color:0xffffff,side:THREE.BackSide}));edge.scale.setScalar(1.14);
-  body.renderOrder=edge.renderOrder=10;tilt.add(edge,body);arrow.scale.setScalar(0.85)}
 const beam=new THREE.Mesh(new THREE.CylinderGeometry(0.6,0.6,70,12,1,true),new THREE.MeshBasicMaterial({color:0xff6a1a,transparent:true,opacity:0.16,depthWrite:false}));scene.add(beam);
 const beam2=beam.clone();beam2.material=beam.material.clone();beam2.material.opacity*=0.45;beam2.scale.set(0.6,1,0.6);beam2.visible=false;beam.parent?beam.parent.add(beam2):scene.add(beam2);
 
@@ -1466,7 +1456,7 @@ function refreshRings(){
   W.rings.forEach((m,i)=>{m.visible=show&&i>=cpIdx;m.material=i===cpIdx?(W.route[i].finish?ringMat.finish:ringMat.next):i===cpIdx+1?ringMat.after:ringMat.later});
   // a thin beam over the ring after the active one too
   const nn=W.route[cpIdx+1];beam2.visible=beam.visible&&!!nn;if(nn)beam2.position.set(nn.x,35,nn.z);
-  const nx=W.route[cpIdx];beam.visible=arrow.visible=mode==='race'&&!!nx&&(state==='race'||state==='countdown');
+  const nx=W.route[cpIdx];beam.visible=mode==='race'&&!!nx&&(state==='race'||state==='countdown');
   if(nx)beam.position.set(nx.x,35,nx.z);
   let s='Ring <b>'+Math.min(cpIdx+1,W.route.length)+'/'+W.route.length+'</b>';
   if(curTrack){const ends=segEnds(curTrack);const si=Math.min(ends.findIndex(e=>e>=cpIdx),ends.length-1);s+=', segment <b>'+(si+1)+'/'+ends.length+'</b>'}
@@ -1595,6 +1585,26 @@ $('seed').value=store.get('hk-seed')||'Mitt kvarter';
 $('seed').addEventListener('input',()=>{showBest()});$('seed').addEventListener('change',()=>{store.set('hk-seed',$('seed').value);if(selWorld==='gen'&&state==='menu')prepareWorld(currentKey(),true)});
 $('seed').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('seed').blur();startGame('race')}});
 
+// ---------- next ring marker
+const _rm=new THREE.Vector3();
+function updateRingMark(nx){
+  const el=$('ringMark'),show=mode==='race'&&!!nx&&(state==='race'||state==='countdown');
+  el.classList.toggle('hidden',!show);if(!show)return;
+  _rm.set(nx.x,hAt(nx.x,nx.z)+3.2,nx.z).project(camera);
+  const w=innerWidth,h=innerHeight,behind=_rm.z>1;let x=_rm.x,y=_rm.y;if(behind){x=-x;y=-y}
+  const on=!behind&&Math.abs(x)<0.92&&Math.abs(y)<0.88,chev=el.firstChild;
+  if(on){
+    el.classList.remove('edge');el.style.transform='translate('+((x*0.5+0.5)*w-12).toFixed(1)+'px,'+((-y*0.5+0.5)*h-44).toFixed(1)+'px)';
+    chev.style.transform='rotate(45deg)';
+    $('ringDist').textContent=Math.round(Math.hypot(nx.x-P.x,nx.z-P.z))+' m';
+  }else{
+    // put it on an ellipse near the screen edge, pointing toward the ring
+    const a=Math.atan2(y,x)||(-Math.PI/2),ex=Math.cos(a)*0.86,ey=Math.sin(a)*0.8;
+    el.classList.add('edge');el.style.transform='translate('+((ex*0.5+0.5)*w-12).toFixed(1)+'px,'+((-ey*0.5+0.5)*h-12).toFixed(1)+'px)';
+    chev.style.transform='rotate('+(-a*180/Math.PI-45).toFixed(1)+'deg)';
+  }
+}
+
 // ---------- main loop
 initMinimap(store);
 buildWorld($('seed').value);placePlayer();renderWorldPick();showBest();refreshTiers();initNet().then(()=>{renderWorldPick();showBest();if(currentKey()!==W.seed)prepareWorld(currentKey(),true)});
@@ -1655,8 +1665,7 @@ function frame(t){
   updateTrails(sp);
   shadow.position.set(P.x,P.gy+0.045,P.z);const hs=1/(1+Math.max(0,P.y-P.gy-HOVER)*0.5);shadow.scale.set(hs,1,hs);shadow.material.opacity=0.16*hs;
   const nx=W.route[cpIdx];
-  if(arrow.visible&&nx){if(view==='fp')arrow.position.set(P.x+fx*7,P.y+2.3,P.z+fz*7);else arrow.position.set(P.x+fx*1.2,P.y+2.9,P.z+fz*1.2);
-    arrow.rotation.y=Math.atan2(nx.x-P.x,nx.z-P.z);arrow.scale.setScalar(0.85*(1+0.06*Math.sin(t*0.008)))}
+  updateRingMark(nx);
   W.rings.forEach((m,i)=>{if(i===cpIdx)m.rotation.z+=dt*1.2});
 
   const wantFar=state==='menu';if(wantFar!==farOn){farOn=wantFar;setRange(farOn)}

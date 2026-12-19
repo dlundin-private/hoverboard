@@ -7,7 +7,7 @@
 - Below 4 m/s the rider kicks: each push (0.7 s) adds about 2.6 m/s. Above that the motor takes over: acceleration 17 m/s² from rest, fading linearly to zero at top speed 24 m/s (86 km/h) + the board's bonus. Uphill the motor carries 70 % of the slope's pull while throttling.
 - Boost: extra acceleration and top speed per edge (table below), charged by everything you cut.
 - Brake 28 m/s², reverse 9 m/s² (max 8 m/s). Side grip 5/s gives a little drift.
-- Turning is limited by carve grip: yaw rate ≤ 11 m/s² / speed (× the board's turn factor, max 2.6 rad/s). At 25 m/s a 90° turn takes over 3 s; a jump lets you spin the board freely (3.2 rad/s) while the velocity keeps its direction.
+- Turning is limited by carve grip: yaw rate ≤ 17 m/s² / speed (× the board's turn factor, max 2.6 rad/s). At 25 m/s a 90° turn takes about 2.3 s; a jump lets you spin the board freely (3.2 rad/s) while the velocity keeps its direction.
 - The board and rider lean into turns by tan φ = v·ω / g. Bumps do not tilt the board.
 - Jump: 5.6 m/s upward, peak about 1.6 m. You can jump over hedges and fences.
 - Cutting is decided by contact: when the board touches a cuttable obstacle fast enough, the obstacle is removed and the pre-impact speed is restored minus the cut loss. Too slow and Rapier bounces you off (hedges and bushes are soft: no restitution). Falling trees do not collide with the board until 2.2 s after being felled.

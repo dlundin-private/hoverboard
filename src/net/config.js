@@ -2,5 +2,5 @@
 // The URL and the publishable (anon) key are meant to be public: what players may read and
 // write is enforced by row level security in supabase/schema.sql.
 // Leave them empty to run in local mode (tracks and times stay on the device).
-export const SUPABASE_URL = '';
-export const SUPABASE_ANON_KEY = '';
+export const SUPABASE_URL = 'https://rxvrimepoxkaqmqcwobv.supabase.co';
+export const SUPABASE_ANON_KEY = 'sb_publishable_X9nUBDh46RVqRkHVH8eZKQ_5jRGOqSh';
