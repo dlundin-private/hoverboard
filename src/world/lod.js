@@ -11,6 +11,9 @@
 import * as THREE from 'three';
 
 export const LOD_R = 85;
+let lodR = LOD_R;
+/** Near radius (m); phones use a smaller one. */
+export function setLodRadius(r) { lodR = r; LOD_U.uLodR.value = r; _last.x = 1e9; }
 export const LOD_U = { uLodC: { value: new THREE.Vector3(0, -1e6, 0) }, uLodR: { value: LOD_R } };
 
 function farMaterial(src) {
@@ -48,7 +51,7 @@ export function lodUpdate(pairs, cx, cz, force) {
   if (!changed) for (const p of pairs) if (p.src.instanceMatrix.version !== p.ver) { changed = true; break; }
   if (!changed) return false;
   _last.x = cx; _last.z = cz;
-  const R2 = LOD_R * LOD_R;
+  const R2 = lodR * lodR;
   for (const p of pairs) {
     const s = p.src, a = s.instanceMatrix.array, n = s.count, na = p.near.instanceMatrix.array;
     const sc = s.instanceColor;

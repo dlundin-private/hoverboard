@@ -314,6 +314,9 @@ export function stepBoard(dt, ctl, out) {
     if (vf < vtop) F = need(vf) + MASS * a0 * (1 - vf / vtop);
     // uphill the motor takes 70 % of gravity's braking, so ramps and slopes do not eat all the speed
     if (f.y > 0) F += TUNE.uphillAssist * MASS * GRAVITY * f.y * Math.max(ctl.thr, ctl.boosting ? 1 : 0);
+  } else if (ctl.thr > 0 && fs < -0.3) {
+    // gliding backwards with the throttle on: the motor pushes forward (stops the backward glide, then the kick takes over)
+    F = TUNE.brake * 0.6 * MASS * ctl.thr + (f.y > 0 ? TUNE.uphillAssist * MASS * GRAVITY * f.y * ctl.thr : 0);   // facing uphill: also hold against the slope
   } else if (ctl.thr < 0) F = fs > 1 ? TUNE.brake * MASS * ctl.thr : (fs > -8 ? 9 * MASS * ctl.thr : 0);
   if (!grounded) F *= 0.15;
   let ix = f.x * F * dt, iy = f.y * F * dt, iz = f.z * F * dt;

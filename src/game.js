@@ -25,7 +25,7 @@ if(import.meta.env.PROD&&'serviceWorker' in navigator)import('virtual:pwa-regist
   const upd=registerSW({onNeedRefresh(){swUpdate=upd;if(state==='menu')upd(true)}});
 }).catch(()=>{});
 import { cached } from './net/cache.js';
-import { lodPair, lodUpdate, lodReset } from './world/lod.js';
+import { lodPair, lodUpdate, lodReset, setLodRadius } from './world/lod.js';
 await Phys.initPhysics();
 const $=id=>document.getElementById(id);
 const clamp=(v,a,b)=>v<a?a:v>b?b:v;
@@ -38,7 +38,9 @@ const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},se
 // ---------- renderer
 const canvas=$('c');
 const renderer=new THREE.WebGLRenderer({canvas,antialias:window.devicePixelRatio<2,powerPreference:'high-performance'});
-const PR_CAP=Math.min(window.devicePixelRatio||1,2),PR_FLOOR=Math.min(window.devicePixelRatio||1,1);let prNow=PR_CAP;
+// phones render fewer pixels: start at 1.25, at most 1.5 (the adaptive quality raises it when there is room), at least 0.9
+const IS_PHONE=window.matchMedia('(pointer:coarse)').matches;
+const PR_CAP=Math.min(window.devicePixelRatio||1,IS_PHONE?1.5:2),PR_FLOOR=Math.min(window.devicePixelRatio||1,IS_PHONE?0.9:1);let prNow=IS_PHONE?Math.min(PR_CAP,1.25):PR_CAP;
 renderer.setPixelRatio(prNow);
 // color management, filmic tone mapping and soft shadows
 renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;
@@ -60,7 +62,9 @@ const camera=new THREE.PerspectiveCamera(62,1,0.08,260);
 // the menu looks far: larger near plane there, otherwise flat surfaces fight over depth and flicker
 function setRange(far){scene.fog.near=far?180:90;scene.fog.far=far?680:360;camera.far=far?760:400;camera.near=far?2:0.08;camera.updateProjectionMatrix()}
 const camRay=new THREE.Raycaster();camRay.firstHitOnly=true;
-let POST=null;   // post-processing, created below once the camera exists
+let POST=null;
+// iOS can drop the WebGL context when memory runs short; the picture would then freeze. Say so and start again.
+canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();const t2=document.getElementById('toast');if(t2){t2.textContent='Grafiken startar om…';t2.style.opacity=1}setTimeout(()=>location.reload(),1500)});   // post-processing, created below once the camera exists
 function resize(){const w=window.innerWidth,h=window.innerHeight;renderer.setSize(w,h,false);if(POST)POST.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();drawSpeedFx(w,h)}
 function drawSpeedFx(w,h){const c=document.getElementById('speedfx');if(!c||!c.getContext)return;const dpr=Math.min(window.devicePixelRatio||1,1.5);if(c.width===Math.round(w*dpr)&&c.height===Math.round(h*dpr))return;c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);
   const g=c.getContext('2d');const cx=c.width/2,cy=c.height*0.46,R=Math.hypot(c.width,c.height)/2;g.clearRect(0,0,c.width,c.height);
@@ -82,7 +86,9 @@ function setShadowLvl(l){shadowLvl=l;sun.castShadow=l>0;if(l>0){const n=l===2?20
 // ---------- constants
 // grass density level 0..2, lowered by the adaptive quality on slow devices
 // ambient occlusion and SMAA (render/post.js): on from the start on desktops, on phones only once the frame rate has room
-POST=createPost(renderer,scene,camera);resize();POST.set(!window.matchMedia('(pointer:coarse)').matches);let postT=0;
+// never on phones and tablets: switching it on compiles new shaders (a freeze of seconds on iOS) and it is heavy for their GPUs
+const POST_OK=!window.matchMedia('(pointer:coarse)').matches;
+POST=createPost(renderer,scene,camera);resize();POST.set(POST_OK);let postT=0;
 const GRASS_QMAX=window.matchMedia('(pointer:coarse)').matches?1:2;let grassQ=GRASS_QMAX;
 function setGrassQ(q){grassQ=q;if(W&&W.grass)W.grass.build(world,q)}
 const ROAD=10,HOVER=0.42,CUT_H=0.40,CS=2,OC=4,CHUNK=32;
@@ -315,7 +321,8 @@ function edgeCurtain(minX,maxX,minZ,maxZ){
 // Building a world takes a few hundred ms (seconds on a phone). It is split into stages that give the
 // browser a moment in between, so the page never locks up; the frame loop pauses while it runs.
 let building=0;const yieldUI=()=>new Promise(r=>setTimeout(r,0));
-async function whileBuilding(fn){building++;try{return await fn()}finally{building--}}
+async function whileBuilding(fn){building++;const t2=document.getElementById('toast');const show=setTimeout(()=>{if(t2&&building){t2.textContent='Bygger kartan…';t2.style.opacity=1}},250);
+  try{return await fn()}finally{building--;clearTimeout(show);if(t2&&!building&&t2.textContent==='Bygger kartan…')t2.style.opacity=0}}   // the picture pauses while building: say so, so it does not look frozen
 // build profiling (dev): BT(label) adds the time since the previous mark to window.__bt[label]
 function BT(label){if(!import.meta.env.DEV)return;const t=performance.now(),bt=window.__bt||(window.__bt={_t:t});bt[label]=(bt[label]||0)+Math.round(t-bt._t);bt._t=t}
 async function finishWorld(B,route,start,extra){
@@ -1186,7 +1193,9 @@ function physics(dt,inp){
   if(checkCuts(dt))Phys.setPlanarVel(P.vx,P.vz);
   // kick start: below walking speed the rider pushes with the back foot; then weight control takes over
   const spNow=Math.hypot(P.vx,P.vz);let kickDv=0;
-  if(kickT<0&&inp.thr>0&&P.grounded&&spNow<Phys.KICK_V)kickT=0;
+  // kick to get going when the forward speed is low (also when gliding backwards, whatever the total speed)
+  const fwdNow=P.vx*Math.sin(P.h)+P.vz*Math.cos(P.h);
+  if(kickT<0&&inp.thr>0&&P.grounded&&fwdNow<Phys.KICK_V&&fwdNow>-1.5)kickT=0;
   // one push: plant (0.2), drive back until 0.62, swing back up; dv is spread over the push
   if(kickT>=0){const p0=kickT;kickT+=dt/0.7;
     if(p0<0.62&&kickT>0.2)kickDv=2.6*(Math.min(kickT,0.62)-Math.max(p0,0.2))/0.42;
@@ -1969,6 +1978,7 @@ function updateRingMark(nx){
 initMinimap(store);
 let booted=false;whileBuilding(()=>buildWorld($('seed').value)).then(()=>{placePlayer();renderWorldPick();showBest();refreshTiers();return initNet()}).then(()=>{renderWorldPick();showBest();if(currentKey()!==W.seed)return prepareWorld(currentKey(),true)}).finally(()=>{booted=true});
 let benchLock=false,benchDrive=null;
+if(IS_PHONE)setLodRadius(60);   // phones: full detail and shadows only within 60 m
 // game-side tuning values (see src/dev/tune.js): knock that throws you off (m/s), lowest board uprightness on landing
 const GT={knock:11,landTilt:0.5};
 if(/[?&]tune=1/.test(location.search))import('./dev/tune.js').then(m=>m.openTuning(GT));
@@ -1986,7 +1996,7 @@ function frame(t){
   if(perf.win>=0.5){const avg=perf.acc/perf.n;perf.fps=Math.round(1/avg);perf.acc=0;perf.n=0;perf.win=0;
     if(state==='menu'||benchLock){perf.good=0}
     else if(avg>1/52){perf.good=0;if(POST.on&&t-postT>8000){POST.set(false);postT=t}else if(shadowLvl>0)setShadowLvl(shadowLvl-1);else if(grassQ>0)setGrassQ(grassQ-1);else if(prNow>PR_FLOOR){prNow=Math.max(PR_FLOOR,prNow-0.25);renderer.setPixelRatio(prNow);resize()}}
-    else if(avg<1/57.5){perf.good++;if(perf.good>=8){perf.good=0;if(prNow<PR_CAP){prNow=Math.min(PR_CAP,prNow+0.25);renderer.setPixelRatio(prNow);resize()}else if(grassQ<GRASS_QMAX)setGrassQ(grassQ+1);else if(shadowLvl<SHADOW_MAX)setShadowLvl(shadowLvl+1);else if(!POST.on&&t-postT>8000){POST.set(true);postT=t}}}
+    else if(avg<1/57.5){perf.good++;if(perf.good>=8){perf.good=0;if(prNow<PR_CAP){prNow=Math.min(PR_CAP,prNow+0.25);renderer.setPixelRatio(prNow);resize()}else if(grassQ<GRASS_QMAX)setGrassQ(grassQ+1);else if(shadowLvl<SHADOW_MAX)setShadowLvl(shadowLvl+1);else if(POST_OK&&!POST.on&&t-postT>8000){POST.set(true);postT=t}}}
     else perf.good=0;
     if(showFps)$('fps').textContent=perf.fps+' fps';}
   const playing=state==='race'||state==='free'||state==='rec';
