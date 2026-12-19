@@ -2022,6 +2022,9 @@ function frame(t){
   shadow.position.set(P.x,P.gy+0.045,P.z);const hs=1/(1+Math.max(0,P.y-P.gy-HOVER)*0.5);shadow.scale.set(hs,1,hs);shadow.material.opacity=0.16*hs;
   const nx=W.route[cpIdx];
   updateRingMark(nx);
+  // rings always face the player (turn around the vertical), so you can fly through them from any direction
+  {const face=m=>{if(!m.visible)return;const dx=m.position.x-P.x,dz=m.position.z-P.z;if(dx*dx+dz*dz<1)return;let e=Math.atan2(dx,dz)-m.rotation.y;e=Math.atan2(Math.sin(e),Math.cos(e));m.rotation.y+=e*Math.min(1,6*dt)};
+    W.rings.forEach(face);if(rec&&rec.meshes)rec.meshes.forEach(face)}
   W.rings.forEach((m,i)=>{if(i===cpIdx)m.rotation.z+=dt*1.2});
 
   const wantFar=state==='menu';if(wantFar!==farOn){farOn=wantFar;setRange(farOn)}
@@ -2104,7 +2107,7 @@ if(import.meta.env.DEV)window.__hkBench=async(name,rideSec=8,steps=480)=>{
   const views={};
   const shot=(nm,set)=>{set(camera);W.grass&&W.grass.update(camera.position,1,SUN_DIR);sky.position.copy(camera.position);renderer.info.autoReset=false;renderer.info.reset();
     const t1=performance.now();renderer.render(scene,camera);const ms=performance.now()-t1;views[nm]={calls:renderer.info.render.calls,tris:renderer.info.render.triangles,ms:Math.round(ms*10)/10}};
-  lodTick(true);
+  lodTick(true);board.position.set(P.x,P.y,P.z);board.quaternion.copy(P.q);rider.visible=true;board.visible=true;   // the player is in view, as when riding
   const s0=W.genStart,n0=W.route[0]||{x:s0.x+1,z:s0.z},a0=Math.atan2(n0.x-s0.x,n0.z-s0.z),y0=hAt(s0.x,s0.z);
   camera.fov=62;camera.near=0.08;camera.far=400;camera.updateProjectionMatrix();
   shot('ground',c=>{c.position.set(s0.x-Math.sin(a0)*6,y0+2.4,s0.z-Math.cos(a0)*6);c.lookAt(s0.x+Math.sin(a0)*20,y0+1,s0.z+Math.cos(a0)*20);placeSun(s0.x,y0,s0.z)});

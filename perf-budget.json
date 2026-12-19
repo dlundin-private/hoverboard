@@ -8,21 +8,21 @@
   "places": {
     "berguvsgatan": {
       "views.ground.tris": 2230000,
-      "views.ground.calls": 135,
+      "views.ground.calls": 155,
       "views.over.tris": 2210000,
       "shadowCasters": 7000,
       "colliders": 660
     },
     "klappen": {
       "views.ground.tris": 2020000,
-      "views.ground.calls": 110,
+      "views.ground.calls": 152,
       "views.over.tris": 2050000,
       "shadowCasters": 1300,
       "colliders": 180
     },
     "gamla-stan": {
       "views.ground.tris": 1680000,
-      "views.ground.calls": 100,
+      "views.ground.calls": 145,
       "views.over.tris": 1670000,
       "shadowCasters": 2400,
       "colliders": 120

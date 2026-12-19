@@ -17,6 +17,8 @@ for (const name of Object.keys(budget.places)) {
     page.on('pageerror', (e) => errors.push(String(e)));
     await page.goto('http://localhost:5199/');
     await page.waitForFunction(() => typeof (window as any).__hkBench === 'function');
+    // warm-up build first: on CI the shaders compile in software and the first build would mostly measure that
+    await page.evaluate((n) => (window as any).__hkBench(n, 0, 10), name);
     const ride = Number(process.env.HK_RIDE_SEC || 0);   // realtime ride only makes sense on a real GPU
     const res = await page.evaluate(([n, s]) => (window as any).__hkBench(n, s), [name, ride] as const);
     report[name] = { ...res, at: new Date().toISOString() };
