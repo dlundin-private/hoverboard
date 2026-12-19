@@ -12,7 +12,6 @@ import * as THREE from 'three';
 
 const L1 = 0.45, L2 = 0.45;          // thigh, shin
 const FOOT_X = 0.31, DECK_Y = 0.07;  // foot positions on the deck
-const GROUND_Y = -0.38;              // ground level below the deck
 
 // critically damped-ish spring towards a target
 function spring(st, key, target, w, z, dt) {
@@ -86,7 +85,8 @@ export function createRider(mats) {
   let lastVy = 0;
 
   /**
-   * st: {sp, thr, brake, lean (rad, + = toward the toes), yaw (rad/s), vy, air, landed, kick (phase 0..1 or -1), dt}
+   * st: {sp, thr, brake, lean (rad, + = toward the toes), yaw (rad/s), vy, air, landed, kick (phase 0..1 or -1),
+ *      hw (board half width), groundY (ground below the board centre, negative), dt}
    * Returns the inner hand's world position and how far the rider reaches.
    */
   function update(st) {
@@ -105,7 +105,7 @@ export function createRider(mats) {
     if (kicking) {
       // push: sink onto the front leg, open the shoulders toward the direction of travel
       const p = st.kick, dip = Math.sin(Math.min(1, p / 0.7) * Math.PI);
-      crouch = 0.42 + 0.25 * dip; shift = 0.9; twist = 0.9;
+      crouch = 0.8 + 0.1 * dip; shift = 0.9; twist = 0.9;
     }
     spring(S, 'crouch', Math.min(0.85, crouch), 16, 0.55, dt);
     spring(S, 'shift', shift, 11, 0.8, dt);
@@ -115,7 +115,9 @@ export function createRider(mats) {
     const c = Math.max(0, Math.min(0.85, S.crouch));
 
     // hips: down when crouching, over the front foot when pumping, toward toes/heels in a carve
-    hips.position.set(S.shift * 0.14, 0.97 - c * 0.36, toe * 0.18 - heel * 0.26 + (kicking ? 0.06 : 0));
+    // when kicking, the hips move out over the toe edge so the push foot can reach the ground beside the board
+    S.kickZ = (S.kickZ || 0) + ((kicking ? 0.34 : 0) - (S.kickZ || 0)) * Math.min(1, 10 * dt);
+    hips.position.set(S.shift * 0.14, 0.97 - c * 0.36, toe * 0.18 - heel * 0.26 + S.kickZ);
     hips.rotation.set(0.05 + c * 0.15, S.shift * 0.12 + S.twist * 0.25, 0);
     // back bends forward with the crouch; chest counter-rotates against the hips
     spine.rotation.set(0.15 + c * 0.25 + toe * 0.2 - heel * 0.08, S.twist * 0.35, -S.shift * 0.06);
@@ -128,17 +130,17 @@ export function createRider(mats) {
     fR.set(-FOOT_X, DECK_Y, 0.02);
     let yawL = 0, yawR = 0;
     if (kicking) {
-      const p = st.kick;
+      const p = st.kick, GROUND_Y = st.groundY, OUT = st.hw + 0.12;  // plant outside the deck edge
       yawL = 0.9;                                        // front foot turns toward the nose, like a skater
       if (p < 0.2) {                                     // lift the back foot and bring it forward
         const u = smooth(p / 0.2);
-        fR.set(-FOOT_X + u * 0.45, DECK_Y + Math.sin(u * Math.PI) * 0.18 + (GROUND_Y - DECK_Y) * u, 0.02 + u * 0.28);
+        fR.set(-FOOT_X + u * 0.45, DECK_Y + Math.sin(u * Math.PI) * 0.18 + (GROUND_Y - DECK_Y) * u, 0.02 + u * (OUT - 0.02));
       } else if (p < 0.62) {                             // plant next to the front foot and push far back
         const u = (p - 0.2) / 0.42, e = 1 - Math.pow(1 - u, 2.2);
-        fR.set(0.14 - e * 1.15, GROUND_Y, 0.3);
+        fR.set(0.14 - e * 1.0, GROUND_Y, OUT);
       } else {                                           // swing back up onto the deck
         const u = smooth((p - 0.62) / 0.38);
-        fR.set(-1.01 + u * (1.01 - FOOT_X), GROUND_Y + (DECK_Y - GROUND_Y) * u + Math.sin(u * Math.PI) * 0.22, 0.3 - u * 0.28);
+        fR.set(-0.86 + u * (0.86 - FOOT_X), GROUND_Y + (DECK_Y - GROUND_Y) * u + Math.sin(u * Math.PI) * 0.22, OUT - u * (OUT - 0.02));
       }
     }
     solveLeg(legL, fL, yawL); solveLeg(legR, fR, yawR);

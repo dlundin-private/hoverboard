@@ -5,7 +5,8 @@ import * as THREE from 'three';
 
 export const GRAVITY = 9.81;
 export const MASS = 85;          // rider + board, kg
-export const HOVER = 0.42;       // hover height at rest, m
+export const HOVER = 0.42;       // hover height when riding, m
+export const HOVER_IDLE = 0.16;  // standing still the board sinks low, so the rider can kick off the ground
 export const JUMP_V = 5.6;       // upward speed when jumping, m/s (peak about 1.6 m)
 export const DRAG = 0.45;        // air drag for a rider, F = ½·ρ·CdA·v² ≈ 0.45·v²
 const ROLL = 0.04;               // hover friction (linear), 1/s: a hoverboard glides far
@@ -163,7 +164,7 @@ export function placeBoard(x, z, h, shape, gy = 0) {
     S.corners = [[cx, cz], [-cx, cz], [cx, -cz], [-cx, -cz]].map(([x, z]) => new THREE.Vector3(x, 0, z));
   }
   _q.setFromAxisAngle(UP, h);
-  b.setTranslation({ x, y: gy + HOVER, z }, true);
+  b.setTranslation({ x, y: gy + HOVER_IDLE, z }, true);
   b.setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w }, true);
   b.setLinvel({ x: 0, y: 0, z: 0 }, true); b.setAngvel({ x: 0, y: 0, z: 0 }, true);
   S.wasGrounded = true; S.gy = gy;
@@ -188,7 +189,9 @@ export function stepBoard(dt, ctl, out) {
   // hover springs
   const kTot = MASS * (2 * Math.PI * SPRING_HZ) ** 2, k = kTot / 4;
   const c = 2 * SPRING_ZETA * Math.sqrt(kTot * MASS) / 4;
-  const rest = HOVER + (MASS * GRAVITY) / kTot;
+  // the board rises from idle height to full hover height as it picks up speed
+  const hsp = Math.min(1, Math.hypot(_v.x, _v.z) / 6), hov = HOVER_IDLE + (HOVER - HOVER_IDLE) * hsp * hsp * (3 - 2 * hsp);
+  const rest = hov + (MASS * GRAVITY) / kTot;
   let hits = 0, gsum = 0; _n.set(0, 0, 0);
   const down = { x: -_up.x, y: -_up.y, z: -_up.z };
   // the front rays look a bit ahead along the velocity, so the springs have time to lift before a ramp
@@ -268,10 +271,23 @@ export function stepBoard(dt, ctl, out) {
   const wn = _w.dot(n);
   _w.addScaledVector(n, (target - wn) * Math.min(1, 12 * dt));
   // keep the board upright: rotate toward the ground normal (in the air toward vertical, weaker)
-  const tgtUp = grounded ? _n : UP, kp = grounded ? 180 : 30, kd = grounded ? 32 : 9;
-  const err = _a.copy(_up).cross(tgtUp);
-  const wPerp = _p.copy(_w).addScaledVector(n, -_w.dot(n));
-  _w.addScaledVector(err, kp * dt).addScaledVector(wPerp, -kd * dt);
+  if (grounded) {
+    const err = _a.copy(_up).cross(_n);
+    const wPerp = _p.copy(_w).addScaledVector(n, -_w.dot(n));
+    _w.addScaledVector(err, 180 * dt).addScaledVector(wPerp, -32 * dt);
+  } else {
+    // In the air: flip input spins the board around its own side axis (front/back flips).
+    // Without input the rider levels the board when it is near upright, otherwise it keeps rotating.
+    const side = _a.set(1, 0, 0).applyQuaternion(_q);
+    if (ctl.flip) {
+      const ws = _w.dot(side);
+      _w.addScaledVector(side, (ctl.flip * 6.5 - ws) * Math.min(1, 8 * dt));
+    } else if (_up.y > 0.35) {
+      const err = _p.copy(_up).cross(UP);
+      const wPerp = _right.copy(_w).addScaledVector(UP, -_w.y);
+      _w.addScaledVector(err, 30 * dt).addScaledVector(wPerp, -9 * dt);
+    }
+  }
   b.setAngvel(v3(_w), true);
 
   // step
@@ -303,6 +319,7 @@ export function stepBoard(dt, ctl, out) {
   out.x = p2.x; out.y = p2.y; out.z = p2.z;
   out.vx = post.x; out.vy = post.y; out.vz = post.z;
   out.h = Math.atan2(_fwd.x, _fwd.z);
+  { const w2 = b.angvel(); out.wy = w2.y; const sd = _a.set(1, 0, 0).applyQuaternion(_q); out.wr = w2.x * sd.x + w2.y * sd.y + w2.z * sd.z; }
   out.q.copy(_q);
   out.grounded = grounded; out.gy = S.gy;
   out.landed = grounded && !S.wasGrounded ? -pre.y : 0;

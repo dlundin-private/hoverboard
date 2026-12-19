@@ -1,8 +1,9 @@
 # Game rules, constants and data formats
 
 ## Movement (Rapier physics, since 2026-12-19)
-- Board + rider weigh 85 kg, carried by four stiff hover springs (5.5 Hz, damping ratio 1.05). Hover height 0.42 m; tall grass is cut at 0.40 m. The springs' rays start 0.6 m above the board and the front ones look ahead with speed, so the board rides up ramps.
+- Board + rider weigh 85 kg, carried by four stiff hover springs (5.5 Hz, damping ratio 1.05). Standing still the board sinks to 0.16 m so the rider can kick off the ground; it rises to the riding height 0.42 m by about 20 km/h. The springs' rays start 0.6 m above the board and the front ones look ahead with speed, so the board rides up ramps.
 - Gravity 9.81 m/s². Air drag F = 0.45·v² (a rider's ½·ρ·CdA), hover friction 0.04/s. Without throttle the board glides: from 87 km/h it drops to about 50 km/h in 4 s.
+- If the board lies on its side, or is stuck against an obstacle while you throttle, it is put back on the last safe spot after about a second.
 - Below 4 m/s the rider kicks: each push (0.7 s) adds about 2.6 m/s. Above that the motor takes over: acceleration 17 m/s² from rest, fading linearly to zero at top speed 24 m/s (86 km/h) + the board's bonus. Uphill the motor carries 70 % of the slope's pull while throttling.
 - Boost: extra acceleration and top speed per edge (table below), charged by everything you cut.
 - Brake 28 m/s², reverse 9 m/s² (max 8 m/s). Side grip 5/s gives a little drift.
@@ -11,6 +12,14 @@
 - Jump: 5.6 m/s upward, peak about 1.6 m. You can jump over hedges and fences.
 - Cutting is decided by contact: when the board touches a cuttable obstacle fast enough, the obstacle is removed and the pre-impact speed is restored minus the cut loss. Too slow and Rapier bounces you off (hedges and bushes are soft: no restitution). Falling trees do not collide with the board until 2.2 s after being felled.
 - Prototype values (for reference): gravity 24, jump 8.6 m/s, speed controlled directly.
+
+## Grass
+- The grass lives in a mask over the whole world (0.5 m cells: height, cut direction, burnt). Blades are generated on the GPU around the camera in two layers; the ground beyond is tinted from the same mask.
+- Cutting leaves a 7 cm lawn, shaded in stripes by the direction it was cut. The edges cut whatever they pass fast enough, also when skimming in the air. Slow riding through tall grass brakes the board.
+
+## Tricks
+- In the air A/D spin the board; after releasing the throttle once, W does a front flip and S a back flip.
+- Spins count in 180s, flips in full turns. A clean landing (upright, riding along the board, or backwards after an odd number of 180s = switch) gives points (180 per half spin, 500 per flip, plus airtime) and boost. A crooked landing costs 40 % of your speed.
 
 ## Edges
 | | Rakblad | Laser |
