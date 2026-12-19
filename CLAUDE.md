@@ -20,6 +20,15 @@ En fungerande prototyp finns i `docs/prototyp/hoverklipp.html`: en enda HTML-fil
 - Förstaperson och tredjeperson, valbart under spel.
 - Inget Cloudflare.
 - Svenska i spelet. Svenska kodkommentarer är ok.
+- Realistisk fysik med Rapier (beslutat 2026-12-19, spelkänslan fick ändras): brädan är en kropp på fyra svävfjädrar med tröghet, luftmotstånd och tyngd i backar. Prototypens arkadfysik är inte längre facit för känslan, bara för utseende och regler.
+- Riktiga platser har terräng från höjddata. Just nu AWS Terrarium-rutor. Lantmäteriets markhöjdmodell (bättre för Sverige) kräver inloggning och kan inte hämtas direkt från webbläsaren; den kräver en egen server eller ett förbearbetningssteg.
+
+## Kod
+
+- `npm run dev` startar Vite. Från samlingsmappen finns `hoverklipp-dev` (port 5183) och `hoverklipp-prototyp` (5184) i `.claude/launch.json`.
+- `src/game.js` är prototypens skript, flyttat nästan oförändrat. `src/physics/rapier.js` är fysiken, `src/world/places.js` hämtar plats, kartdata och höjd. Uppdelningen i fler moduler (plan steg 1) är inte gjord än.
+- three.js r187 med prototypens färger: färghantering av, linjär utgång, ljusstyrkor ×π.
+- I utvecklingsläge finns `window.__hk` för felsökning (P, W, keys, Phys).
 
 ## Arbetssätt
 

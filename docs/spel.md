@@ -1,10 +1,13 @@
 # Spelregler, konstanter och dataformat (från prototypen)
 
-## Rörelse
-- Svävhöjd 0,42 m, skärhöjd för gräs 0,40 m.
-- Grundfart max 24 m/s (86 km/h) + brädans toppfartsbonus.
-- Gas 17 m/s², broms 28 m/s². Sidledsfriktion ger lite drift.
-- Hopp: 8,6 m/s uppåt, gravitation 24 m/s². Man kan hoppa över häckar och staket.
+## Rörelse (Rapier-fysiken, från 2026-12-19)
+- Bräda + åkare 85 kg, buren av fyra svävfjädrar (3,2 Hz, dämpning 0,55). Svävhöjd 0,42 m, skärhöjd för gräs 0,40 m.
+- Gravitation 9,81 m/s². Luftmotstånd F = 2,5·v², svävfriktion 0,25/s (dubbelt utan gas).
+- Dragkraften är satt så att toppfarten blir 24 m/s (86 km/h) + brädans bonus, och med boost + kantens extra toppfart. I början ca 17 m/s².
+- Broms 28 m/s², back 9 m/s² (max 8 m/s). Sidogrepp 5/s ger lite drift. I luften 15 % dragkraft och 60 % styrning.
+- Hopp: 5,6 m/s uppåt, topp ca 1,6 m. Man kan hoppa över häckar och staket.
+- Under skärgränsen står hindret kvar och brädan studsar (restitution 0,35). Fallande träd krockar inte med brädan förrän 2,2 s efter fällning.
+- Prototypens värden: gravitation 24, hopp 8,6 m/s, fart direkt styrd.
 - Boost laddas av allt man skär.
 
 ## Kanter
@@ -35,7 +38,7 @@ Anpassning: form, däckfärg, mönster (ren, rand, flammor, tiger, rutor, kolfib
 - Genererat kvarter: deterministiskt från ett namn (seedad slump). Gator 10 m breda, kvarter 36, 80 eller 124 m. Ca 370 × 400 m.
 - Riktig plats: kompakt JSON byggd från OSM (se nedan), högst ca 1 300 × 1 300 m.
 
-### Kompakt världsformat (v1)
+### Kompakt världsformat (v1, v2 = v1 + ter)
 Koordinater i meter, x österut, z söderut, origo i områdets mitt, avrundat till 0,1 m.
 ```json
 {
@@ -47,7 +50,8 @@ Koordinater i meter, x österut, z söderut, origo i områdets mitt, avrundat ti
   "hedge": [[x0, z0, x1, z1, ...]],
   "fence": [[...]], "wall": [[...]],
   "trees": [x0, z0, x1, z1, ...],
-  "rows":  [[...]]
+  "rows":  [[...]],
+  "ter":   {"s": 5, "x0": minX, "z0": minZ, "nx": 0, "nz": 0, "o": mittens höjd över havet i dm, "h": [höjd i dm relativt mitten, radvis i z]}
 }
 ```
 
