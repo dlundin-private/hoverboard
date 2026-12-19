@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import * as Phys from './physics/rapier.js';
+await Phys.initPhysics();
 const $=id=>document.getElementById(id);
 const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const hex6=n=>'#'+n.toString(16).padStart(6,'0');
@@ -232,6 +234,7 @@ function finishWorld(B,route,start,extra){
   world.add(w.heads,w.stems);
   route[route.length-1].finish=true;
   w.genRoute=route;w.genStart=start;w.rings=[];setRoute(route,start);w.routeLen=routeLength(route,start);
+  Phys.buildPhysics(w,w.terrain);
   return w;
 }
 
@@ -501,7 +504,7 @@ function resetWorld(){
   W.flowers.forEach((f,i)=>{f.alive=true;setFlower(i)});
   W.trees.forEach((t,i)=>{t.alive=true;setTree(i)});W.bushes.forEach((b,i)=>{b.alive=true;setBush(i)});W.hedges.forEach((h,i)=>{h.alive=true;setHedge(i)});W.fences.forEach((h,i)=>{h.alive=true;setFence(i)});
   for(const m of[W.heads,W.stems,W.trunks,W.crowns,W.bushMesh,W.hedgeMesh,W.fenceMesh])m.instanceMatrix.needsUpdate=true;
-  for(const f of falls){world.remove(f.g);f.cm.dispose()}falls.length=0;
+  Phys.clearLoose();Phys.buildPhysics(W,W.terrain);
   resetCounters();
 }
 function dirty(i){const ch=W.chunkAt[W.tChunk[i]],li=W.tLocal[i];if(li<ch.min)ch.min=li;if(li>ch.max)ch.max=li;if(!ch.dirty){ch.dirty=true;W.dirtyCh.push(ch)}}
@@ -763,40 +766,30 @@ function readInput(){
 const NOINPUT={thr:0,steer:0,boost:false,jump:false};
 
 // ---------- spelaren
-const P={x:0,z:0,y:HOVER,vx:0,vz:0,vy:0,h:0,boost:1,grounded:true,steerS:0,accS:0};
+const P={x:0,z:0,y:HOVER,vx:0,vz:0,vy:0,h:0,boost:1,grounded:true,steerS:0,accS:0,gy:0,q:new THREE.Quaternion(),landed:0,jumped:false,impact:0};
 let shake=0,camH=0;
 function placePlayer(){
   const s=W.start,t=W.route[0];
   Object.assign(P,{x:s.x,z:s.z,y:HOVER,vx:0,vz:0,vy:0,h:(typeof s.h==='number'?s.h:Math.atan2(t.x-s.x,t.z-s.z)),boost:1,grounded:true,steerS:0,accS:0});
-  camH=P.h;camera.position.set(P.x-Math.sin(P.h)*7,3,P.z-Math.cos(P.h)*7);
+  P.gy=W.heightAt?W.heightAt(P.x,P.z):0;P.y=P.gy+HOVER;P.q.setFromAxisAngle(new THREE.Vector3(0,1,0),P.h);
+  Phys.placeBoard(P.x,P.z,P.h,curShape,P.gy);
+  camH=P.h;camera.position.set(P.x-Math.sin(P.h)*7,P.y+3,P.z-Math.cos(P.h)*7);
   trails.forEach(t=>t.hist.length=0);
 }
 function bump(v){if(v<2)return;shake=Math.min(0.6,shake+v*0.03);tone(70+Math.random()*20,0.18,Math.min(0.5,v*0.03),'sine')}
 function physics(dt,inp){
-  const fx=Math.sin(P.h),fz=Math.cos(P.h);
-  let fwd=P.vx*fx+P.vz*fz,lx=P.vx-fx*fwd,lz=P.vz-fz*fwd;
   const boosting=inp.boost&&P.boost>0.02&&inp.thr>=0;
-  const E=EDGES[cfg.edge],maxS=(boosting?24+E.bTop:24)+curShape.top;
-  let acc=0;
-  if(inp.thr>0)acc=17*inp.thr;else if(inp.thr<0)acc=fwd>1?28*inp.thr:9*inp.thr;
-  if(boosting){acc+=E.bAcc;P.boost=Math.max(0,P.boost-0.34*dt)}else P.boost=Math.min(1,P.boost+0.05*dt);
-  if(!P.grounded)acc*=0.3;
-  if(acc>0)fwd=Math.min(fwd+acc*dt,Math.max(fwd,maxS));else fwd+=acc*dt;
-  const ld=Math.exp(-(P.grounded?5:1.2)*dt);lx*=ld;lz*=ld;
-  fwd*=Math.exp(-(inp.thr===0?0.55:0.15)*dt);
-  if(fwd>maxS)fwd+=(maxS-fwd)*Math.min(1,1.5*dt);
-  if(fwd<-8)fwd=-8;
-  P.vx=fx*fwd+lx;P.vz=fz*fwd+lz;P.bst=boosting;
-  const sp=Math.hypot(P.vx,P.vz);
-  const turn=2.5*curShape.turn*(0.35+0.65*Math.min(1,Math.abs(fwd)/8))*(fwd<-0.5?-1:1)*(1-0.4*clamp((sp-15)/18,0,1));
-  P.h-=inp.steer*turn*dt*(P.grounded?1:0.6);
+  const E=EDGES[cfg.edge];
+  if(boosting)P.boost=Math.max(0,P.boost-0.34*dt);else P.boost=Math.min(1,P.boost+0.05*dt);
+  // skär det som brädan når fram till innan fysiken stoppar den
+  if(checkCuts(dt))Phys.setPlanarVel(P.vx,P.vz);
+  Phys.stepBoard(dt,{thr:inp.thr,steer:inp.steer,jump:inp.jump,boosting,top:curShape.top,bTop:E.bTop,turn:curShape.turn},P);
+  P.bst=boosting;
+  let acc=0;if(inp.thr>0)acc=17*inp.thr;else if(inp.thr<0)acc=28*inp.thr;if(boosting)acc+=E.bAcc;
   P.steerS+=(inp.steer-P.steerS)*Math.min(1,8*dt);P.accS+=(acc-P.accS)*Math.min(1,5*dt);
-  if(inp.jump&&P.grounded){P.vy=8.6;P.grounded=false;tone(420,0.12,0.12,'triangle')}
-  if(!P.grounded){P.vy-=24*dt;P.y+=P.vy*dt;if(P.y<=HOVER){P.y=HOVER;P.grounded=true;bump(Math.abs(P.vy)*0.5);P.vy=0}}
-  P.x+=P.vx*dt;P.z+=P.vz*dt;
-  if(P.x<W.minX-9){P.x=W.minX-9;P.vx=Math.abs(P.vx)*0.3}if(P.x>W.maxX+9){P.x=W.maxX+9;P.vx=-Math.abs(P.vx)*0.3}
-  if(P.z<W.minZ-9){P.z=W.minZ-9;P.vz=Math.abs(P.vz)*0.3}if(P.z>W.maxZ+9){P.z=W.maxZ+9;P.vz=-Math.abs(P.vz)*0.3}
-  collide();
+  if(P.jumped)tone(420,0.12,0.12,'triangle');
+  if(P.landed>1.5)bump(P.landed*0.6);
+  if(P.impact>2)bump(P.impact);
 }
 let lastToast=0;
 function cutObstacle(o){
@@ -804,76 +797,56 @@ function cutObstacle(o){
   P.vx*=k;P.vz*=k;W.cut[o.kind]++;P.boost=Math.min(1,P.boost+(o.kind==='big'?0.12:0.05));cutFlash=1.6;
   if(cfg.edge==='laser'){burst(P.x,0.5,P.z,22,0xffa040,0.6,0.5);for(let k=0;k<14;k++)spawn(P.x+(Math.random()-0.5)*1.5,0.5,P.z+(Math.random()-0.5)*1.5,(Math.random()-0.5),1+Math.random()*1.5,(Math.random()-0.5),1,0.45+Math.random()*0.35,0.08,-1.5);spawnFlash(P.x+P.vx*0.03,o.kind==='big'||o.kind==='small'?0.45:0.6,P.z+P.vz*0.03,o.kind==='big'?2.4:1.7);tone(2400,0.12,0.12,'sawtooth');tone(900,0.25,0.1,'square')}
   if(o.kind==='fence'){
-    setFence(ref.i);W.fenceMesh.instanceMatrix.needsUpdate=true;
+    setFence(ref.i);W.fenceMesh.instanceMatrix.needsUpdate=true;Phys.removeObstacle(o);
+    Phys.spawnDebris(world,M.fence,ref.cx,(P.gy||0)+0.6,ref.cz,4,[0.12,0.9,Math.min(0.6,ref.len/3)],P.vx,P.vz);
     burst(ref.cx,0.6,ref.cz,30,0xece7dc,1,0.5);noise('bandpass',2400,0.8,0.4);shake=Math.min(0.6,shake+0.15);
   }else if(o.kind==='hedge'){
-    W.hedgeM+=ref.len;setHedge(ref.i);W.hedgeMesh.instanceMatrix.needsUpdate=true;
+    W.hedgeM+=ref.len;setHedge(ref.i);W.hedgeMesh.instanceMatrix.needsUpdate=true;Phys.removeObstacle(o);
+    Phys.spawnDebris(world,M.hedge,ref.cx,(P.gy||0)+0.7,ref.cz,5,[0.45,0.4,0.45],P.vx,P.vz);
     burst(ref.cx,0.6,ref.cz,34,0x2e6a2a,1,0.45);noise('bandpass',1800,0.7,0.35);shake=Math.min(0.6,shake+0.12);
   }else if(o.kind==='bush'){
-    setBush(ref.i);W.bushMesh.instanceMatrix.needsUpdate=true;
+    setBush(ref.i);W.bushMesh.instanceMatrix.needsUpdate=true;Phys.removeObstacle(o);
+    Phys.spawnDebris(world,M.hedge,ref.x,(P.gy||0)+ref.r*0.6,ref.z,4,[0.4*ref.r,0.35*ref.r,0.4*ref.r],P.vx,P.vz);
     burst(ref.x,ref.r*0.6,ref.z,40,0x4a8a3a,ref.r,0.45);noise('bandpass',1500,0.7,0.35);shake=Math.min(0.6,shake+0.1);
   }else{
-    setTree(ref.i);W.trunks.instanceMatrix.needsUpdate=true;W.crowns.instanceMatrix.needsUpdate=true;
+    setTree(ref.i);W.trunks.instanceMatrix.needsUpdate=true;W.crowns.instanceMatrix.needsUpdate=true;Phys.removeObstacle(o);
     burst(ref.x,0.5,ref.z,34,0xc59a63,0.5,0.35);burst(ref.x,1.4,ref.z,14,0x6b4a2f,0.4,0.3);
     noise('lowpass',1100,0.55,0.7);tone(55,0.45,0.4,'sine');shake=Math.min(0.9,shake+(o.kind==='big'?0.5:0.3));
     spawnFall(ref);
     const now=performance.now();if(now-lastToast>900){lastToast=now;toast(o.kind==='big'?'Timmer! Stort träd fällt':'Litet träd fällt')}
   }
 }
-function reflect(nx,nz){const vn=P.vx*nx+P.vz*nz;if(vn<0){bump(-vn);P.vx-=1.35*vn*nx;P.vz-=1.35*vn*nz}}
-function collide(){
-  const r=0.72,sp=Math.hypot(P.vx,P.vz);
-  nearObs(P.x,P.z,1.2,o=>{
-    if(o.t==='bed')return;
-    if(o.ref&&!o.ref.alive)return;
-    if(P.y-0.08>o.h)return;
-    if(o.t==='b'){
-      if(!(P.x>o.x0-r&&P.x<o.x1+r&&P.z>o.z0-r&&P.z<o.z1+r))return;
-      if(o.kind&&sp>=TIER[o.kind]){cutObstacle(o);return}
-      const pl=P.x-(o.x0-r),pr=(o.x1+r)-P.x,pd=P.z-(o.z0-r),pu=(o.z1+r)-P.z,m=Math.min(pl,pr,pd,pu);
-      if(m===pl){P.x=o.x0-r;reflect(-1,0)}else if(m===pr){P.x=o.x1+r;reflect(1,0)}else if(m===pd){P.z=o.z0-r;reflect(0,-1)}else{P.z=o.z1+r;reflect(0,1)}
-    }else if(o.t==='c'){
-      const dx=P.x-o.x,dz=P.z-o.z,rr=o.r+r*0.8,d2=dx*dx+dz*dz;
-      if(d2>=rr*rr)return;
-      if(o.kind&&sp>=TIER[o.kind]){cutObstacle(o);return}
-      const d=Math.sqrt(d2)||0.001,nx=dx/d,nz=dz/d;P.x=o.x+nx*rr;P.z=o.z+nz*rr;reflect(nx,nz);
-    }else if(o.t==='o'){
-      const dx=P.x-o.cx,dz=P.z-o.cz,lx=dx*o.cs-dz*o.sn,lz=dx*o.sn+dz*o.cs,ex=o.hl+r,ez=o.hw+r;
-      if(Math.abs(lx)>=ex||Math.abs(lz)>=ez)return;
-      if(o.kind&&sp>=TIER[o.kind]){cutObstacle(o);return}
-      let nx,nz,nlx=lx,nlz=lz;
-      if(ex-Math.abs(lx)<ez-Math.abs(lz)){const sg=lx<0?-1:1;nlx=sg*ex;nx=o.cs*sg;nz=-o.sn*sg}else{const sg=lz<0?-1:1;nlz=sg*ez;nx=o.sn*sg;nz=o.cs*sg}
-      P.x=o.cx+nlx*o.cs+nlz*o.sn;P.z=o.cz-nlx*o.sn+nlz*o.cs;reflect(nx,nz);
-    }else if(o.t==='p'){
-      if(P.x<o.x0-r||P.x>o.x1+r||P.z<o.z0-r||P.z>o.z1+r)return;
-      const ins=pip(o.pts,P.x,P.z),q=nearestOnPoly(o.pts,P.x,P.z),dd=q[2];
-      if(!ins&&dd>=r)return;
-      let nx=(P.x-q[0])/(dd||1e-6),nz=(P.z-q[1])/(dd||1e-6);if(ins){nx=-nx;nz=-nz}
-      if(!isFinite(nx)){nx=1;nz=0}
-      P.x=q[0]+nx*r;P.z=q[1]+nz*r;reflect(nx,nz);
-    }
+// Avgör om brädan skär igenom ett hinder den är på väg in i. Är farten för låg
+// står hindret kvar och Rapier låter brädan studsa.
+function checkCuts(dt){
+  const r=0.72,sp=Math.hypot(P.vx,P.vz),x=P.x+P.vx*dt*1.5,z=P.z+P.vz*dt*1.5,agl=P.y-P.gy;let any=false;
+  nearObs(x,z,1.2,o=>{
+    if(!o.kind||!o.ref||!o.ref.alive)return;
+    if(agl-0.08>o.h)return;
+    if(sp<TIER[o.kind])return;
+    let hit=false;
+    if(o.t==='b')hit=x>o.x0-r&&x<o.x1+r&&z>o.z0-r&&z<o.z1+r;
+    else if(o.t==='c'){const dx=x-o.x,dz=z-o.z,rr=o.r+r*0.8;hit=dx*dx+dz*dz<rr*rr}
+    else if(o.t==='o'){const dx=x-o.cx,dz=z-o.cz,lx=dx*o.cs-dz*o.sn,lz=dx*o.sn+dz*o.cs;hit=Math.abs(lx)<o.hl+r&&Math.abs(lz)<o.hw+r}
+    if(hit){cutObstacle(o);any=true}
   });
+  return any;
 }
-// fallande träd
+// fallande träd: riktiga kroppar i Rapier
 function spawnFall(t){
-  const g=new THREE.Group();g.position.set(t.x,0.32,t.z);
+  const gy=W.heightAt?W.heightAt(t.x,t.z):0;
+  const g=new THREE.Group();g.position.set(t.x,gy+0.32,t.z);
   const tr=new THREE.Mesh(G.trunk,M.trunk);tr.scale.set(t.s,2.2*t.s-0.32,t.s);g.add(tr);
   const cm=new THREE.MeshLambertMaterial({color:t.c});const cr=new THREE.Mesh(G.crown,cm);
   cr.scale.set(2*t.s,2.3*t.s,2*t.s);cr.position.y=3.7*t.s-0.32;cr.rotation.y=t.ry;g.add(cr);
   const sp=Math.hypot(P.vx,P.vz)||1,dx=P.vx/sp,dz=P.vz/sp;
-  falls.push({g,cm,axis:new THREE.Vector3(dz,0,-dx),ang:0,w:0.5+sp*0.04,t:0,landed:false,s:t.s,dx,dz,x:t.x,z:t.z});
   world.add(g);
+  Phys.spawnTree(g,t,dx,dz,sp,(pos,up)=>{
+    const L2=3.4*t.s;burst(pos.x+up.x*L2,pos.y+0.8,pos.z+up.z*L2,50,0x3f7f35,2*t.s,0);tone(48,0.5,0.45,'sine');noise('lowpass',500,0.4,0.5);
+    if(Math.hypot(P.x-pos.x,P.z-pos.z)<30)shake=Math.min(0.9,shake+0.35);
+  });
 }
-function updateFalls(dt){
-  for(let i=falls.length-1;i>=0;i--){const f=falls[i];f.t+=dt;
-    if(!f.landed){f.w+=dt*(2.2+7*Math.sin(f.ang));f.ang+=f.w*dt;
-      if(f.ang>=1.45){f.ang=1.45;f.landed=true;const L2=3.4*f.s;
-        burst(f.x+f.dx*L2,0.8,f.z+f.dz*L2,50,0x3f7f35,2*f.s,0);tone(48,0.5,0.45,'sine');noise('lowpass',500,0.4,0.5);
-        if(Math.hypot(P.x-f.x,P.z-f.z)<30)shake=Math.min(0.9,shake+0.35)}}
-    f.g.quaternion.setFromAxisAngle(f.axis,f.ang);
-    if(f.landed&&f.t>7){f.g.position.y-=dt*0.7;if(f.g.position.y<-5){world.remove(f.g);f.cm.dispose();falls.splice(i,1)}}
-  }
-}
+function updateFalls(){}
 
 // ---------- klippa gräs och rabatter
 let cutFlash=0,touchedGrass=false;
@@ -884,11 +857,12 @@ function mow(dt){
   const gx0=clamp(Math.floor((P.x-R0-W.gox)/CS),0,W.gnx-1),gx1=clamp(Math.floor((P.x+R0-W.gox)/CS),0,W.gnx-1);
   const gz0=clamp(Math.floor((P.z-R0-W.goz)/CS),0,W.gnz-1),gz1=clamp(Math.floor((P.z+R0-W.goz)/CS),0,W.gnz-1);
   let touched=0,cut=0;
-  if(P.y<1.4){
+  const agl=P.y-P.gy;
+  if(agl<1.4){
     for(let gz=gz0;gz<=gz1;gz++)for(let gx=gx0;gx<=gx1;gx++){
       const cell=W.grid[gz*W.gnx+gx];
       for(let k=0;k<cell.length;k++){
-        const i=cell[k];if(W.th[i]<=Math.max(CUT_H,P.y-HOVER+CUT_H))continue;
+        const i=cell[k];if(W.th[i]<=Math.max(CUT_H,agl-HOVER+CUT_H))continue;
         const dx=W.tx[i]-P.x,dz=W.tz[i]-P.z,al=dx*fx+dz*fz,ac=dx*fz-dz*fx;
         if(Math.abs(al)>HL||Math.abs(ac)>HW)continue;
         touched++;
@@ -904,7 +878,7 @@ function mow(dt){
     for(const b of near){
       if(P.x<b.x0-R0||P.x>b.x1+R0||P.z<b.z0-R0||P.z>b.z1+R0)continue;
       let hit=0;
-      for(const fi of b.fl){const f=W.flowers[fi];if(!f.alive||P.y-HOVER>f.h-0.3)continue;
+      for(const fi of b.fl){const f=W.flowers[fi];if(!f.alive||agl-HOVER>f.h-0.3)continue;
         const dx=f.x-P.x,dz=f.z-P.z,al=dx*fx+dz*fz,ac=dx*fz-dz*fx;
         if(Math.abs(al)>HL||Math.abs(ac)>HW)continue;
         if(active){f.alive=false;setFlower(fi);hit++;W.flowersCut++;tmpC.setHex(f.c);
@@ -916,8 +890,8 @@ function mow(dt){
   }
   flushGrass();
   touchedGrass=touched>0;
-  if(cut){P.boost=Math.min(1,P.boost+0.006*cut);const k=Math.max(0.9,1-0.002*cut);P.vx*=k;P.vz*=k;snip(Math.min(0.35,0.08+cut*0.03));cutFlash=Math.max(cutFlash,1)}
-  else if(touched&&!active){const k=Math.exp(-dt*(1.1+touched*0.12));P.vx*=k;P.vz*=k}
+  if(cut){P.boost=Math.min(1,P.boost+0.006*cut);const k=Math.max(0.9,1-0.002*cut);P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz);snip(Math.min(0.35,0.08+cut*0.03));cutFlash=Math.max(cutFlash,1)}
+  else if(touched&&!active){const k=Math.exp(-dt*(1.1+touched*0.12));P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz)}
   return active;
 }
 
@@ -1368,7 +1342,7 @@ function frame(t){
     else{big.textContent=String(now);big.style.opacity=1}
   }
   if(playing||state==='done'){
-    physics(dt,state==='done'?NOINPUT:readInput());
+    physics(dt,state==='done'?NOINPUT:readInput());P.simT=(P.simT||0)+dt;
     active=mow(dt);
     if(state==='race'){
       raceT+=dt;const c=W.route[cpIdx];
@@ -1379,11 +1353,12 @@ function frame(t){
       }
     }
   }
+  if(!(playing||state==='done'))Phys.stepIdle(dt);
   updateParticles(dt);updateFalls(dt);updateFlashes(dt);if(W.n)updateBurn(performance.now());
 
   const sp=Math.hypot(P.vx,P.vz),fx=Math.sin(P.h),fz=Math.cos(P.h);
   board.position.set(P.x,P.y+(P.grounded?Math.sin(t*0.004)*0.035:0),P.z);
-  board.rotation.set(-P.accS*0.006,P.h,P.steerS*0.32*Math.min(1,sp/8));
+  board.quaternion.copy(P.q);board.rotateX(-P.accS*0.006);board.rotateZ(P.steerS*0.32*Math.min(1,sp/8));
   const crouch=Math.min(1,sp/30);rider.position.y=-0.14*crouch;torso.rotation.x=0.4*crouch;
   armL.rotation.z=-0.2-P.steerS*0.3;armR.rotation.z=0.2-P.steerS*0.3;
   cutFlash*=Math.exp(-5*dt);
@@ -1395,7 +1370,7 @@ function frame(t){
     laserFX.sheet.material.opacity=0.18+0.5*Math.min(1,sp/20)+0.3*hot;
     const scan=(t*0.004)%1;laserFX.beamL.position.z=curShape.hl+0.1+scan*(laserFX.sl-0.3);laserFX.beamL.material.opacity=1;}
   updateTrails(sp);
-  shadow.position.set(P.x,0.045,P.z);const hs=1/(1+(P.y-HOVER)*0.5);shadow.scale.set(hs,1,hs);shadow.material.opacity=0.3*hs;
+  shadow.position.set(P.x,P.gy+0.045,P.z);const hs=1/(1+Math.max(0,P.y-P.gy-HOVER)*0.5);shadow.scale.set(hs,1,hs);shadow.material.opacity=0.3*hs;
   const nx=W.route[cpIdx];
   if(arrow.visible&&nx){if(view==='fp')arrow.position.set(P.x+fx*7,P.y+2.3,P.z+fz*7);else arrow.position.set(P.x,P.y+2.6,P.z);arrow.rotation.y=Math.atan2(nx.x-P.x,nx.z-P.z)}
   W.rings.forEach((m,i)=>{if(i===cpIdx)m.rotation.z+=dt*1.2});
@@ -1457,3 +1432,5 @@ function frame(t){
 }
 requestAnimationFrame(frame);
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&AC)AC.suspend();else if(AC&&state!=='menu')AC.resume()});
+// felsökning i utvecklingsläge
+if(import.meta.env.DEV)window.__hk={P,get W(){return W},get state(){return state},keys,Phys,get shape(){return curShape},cfg};
