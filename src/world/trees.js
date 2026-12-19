@@ -93,6 +93,15 @@ export const SPECIES = [
   { name: 'kal lövträd', trunk: trunkGeo, crown: bareCrown(5, 1.0, 0.9), ts: (s) => [s, 2.2 * s, s], cy: 3.7, cs: (s) => [2 * s, 2.3 * s, 2 * s], cols: [0x4f4338, 0x574a3d, 0x463c33] },
   { name: 'kal björk', trunk: thinTrunk, crown: bareCrown(8, 0.7, 1.2), ts: (s) => [0.6 * s, 4.0 * s, 0.6 * s], cy: 4.6, cs: (s) => [1.35 * s, 2.6 * s, 1.35 * s], cols: [0x5a3e33, 0x6a4a3a, 0x4e3a30], birch: true },
 ];
+// Simple far versions (level of detail, see lod.js): a handful of triangles each
+const farTrunk = new THREE.CylinderGeometry(0.14, 0.2, 1, 4).translate(0, 0.5, 0);
+const farBlob = lumpy(new THREE.IcosahedronGeometry(1, 0), 0.12, 21);
+const farSpruce = new THREE.ConeGeometry(1, 1.05, 6).translate(0, 0.525, 0);
+const farPine = lumpy(new THREE.IcosahedronGeometry(1, 0).scale(1.25, 0.7, 1.25), 0.1, 23);
+const farBare = (() => { const g = []; for (let k = 0; k < 3; k++) { const a = (k / 3) * Math.PI * 2; g.push(strip(new THREE.CylinderGeometry(0.02, 0.05, 1.2, 3).translate(0, 0.6, 0).rotateZ(0.6).rotateY(a).translate(0, -0.5, 0))); } return mergeGeometries(g); })();
+const FAR = [[farTrunk, farBlob], [farTrunk, farSpruce], [farTrunk, farPine], [farTrunk, farBlob], [null, null], [null, null], [farTrunk, farBare], [farTrunk, farBare]];
+SPECIES.forEach((sp, k) => { sp.farTrunk = FAR[k][0]; sp.farCrown = FAR[k][1]; });
+
 export const SP = { broad: 0, spruce: 1, pine: 2, birch: 3, palm: 4, cactus: 5, bareBroad: 6, bareBirch: 7 };
 
 // the world's large dry regions as rough lat/lon boxes [lat0, lat1, lon0, lon1]

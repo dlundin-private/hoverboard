@@ -13,6 +13,7 @@ import { GrassField, CELL as GCELL, MAX_H as GMAX } from './world/grassfield.js'
 import { initMinimap, setMapWorld, showMinimap, drawMinimap, mapLayer } from './ui/minimap.js';
 import { openEditor } from './ui/editor.js';
 import * as Perf from './dev/perf.js';
+import { lodPair, lodUpdate, lodReset } from './world/lod.js';
 await Phys.initPhysics();
 const $=id=>document.getElementById(id);
 const clamp=(v,a,b)=>v<a?a:v>b?b:v;
@@ -98,6 +99,7 @@ G.hedge=lumpy(new THREE.BoxGeometry(1,1,1,5,3,2),0.09,7);
 G.crown=lumpy(new THREE.IcosahedronGeometry(1,1),0.22,11);
 G.bush=lumpy(new THREE.IcosahedronGeometry(1,1),0.2,5);
 // fence: two rails and pickets with gaps (unit length, scaled per piece)
+G.fenceFar=new THREE.BoxGeometry(1,0.95,0.06).translate(0,0.475,0.1);G.hedgeFar=new THREE.BoxGeometry(1,1,1);G.bushFar=lumpy(new THREE.IcosahedronGeometry(1,0),0.15,5);
 G.picket=(()=>{const parts=[];for(const y of[0.3,0.72]){const r=new THREE.BoxGeometry(1,0.07,0.35);r.translate(0,y,-0.25);parts.push(r)}
   const n=11;for(let k=0;k<n;k++){const b=new THREE.BoxGeometry(0.048,0.92,0.4);b.translate((k+0.5)/n-0.5,0.46,0.1);parts.push(b);const t=new THREE.ConeGeometry(0.034,0.08,4);t.rotateY(Math.PI/4);t.scale(1,1,0.4/0.068);t.translate((k+0.5)/n-0.5,0.96,0.1);parts.push(t)}
   return mergeGeometries(parts.map(g=>g.index?g.toNonIndexed():g))})();
@@ -334,6 +336,8 @@ function finishWorld(B,route,start,extra){
   bushes.forEach((b,i)=>{setBush(i);tmpC.setHSL(0.27+R(-0.03,0.03),0.45,0.33+R(-0.04,0.05));w.bushMesh.setColorAt(i,tmpC)});
   hedges.forEach((h,i)=>setHedge(i));fences.forEach((f,i)=>setFence(i));
   world.add(w.bushMesh,w.hedgeMesh,w.fenceMesh);
+  // level of detail: full shape and shadows only near the player, simple shapes further out
+  lodReset();w.lods=[...w.spMesh.flatMap((q,k)=>[lodPair(q.tr,SPECIES[k].farTrunk),lodPair(q.cr,SPECIES[k].farCrown)]),lodPair(w.bushMesh,G.bushFar),lodPair(w.hedgeMesh,G.hedgeFar),lodPair(w.fenceMesh,G.fenceFar)];
   w.heads=makeInst(G.head,M.white,flowers.length);w.stems=makeInst(G.stem,M.stem,flowers.length);
   flowers.forEach((f,i)=>{setFlower(i);tmpC.setHex(f.c);w.heads.setColorAt(i,tmpC)});
   world.add(w.heads,w.stems);
@@ -1910,6 +1914,8 @@ function updateRingMark(nx){
 initMinimap(store);
 buildWorld($('seed').value);placePlayer();renderWorldPick();showBest();refreshTiers();let booted=false;initNet().then(()=>{renderWorldPick();showBest();if(currentKey()!==W.seed)return prepareWorld(currentKey(),true)}).finally(()=>{booted=true});
 let benchLock=false,benchDrive=null;
+// level-of-detail centre: where the sun's shadow box is (around the player and a bit ahead), the map centre in the menu
+function lodTick(force){if(!W||!W.lods)return;const menu=state==='menu';lodUpdate(W.lods,menu?0:P.x+Math.sin(P.h)*25,menu?0:P.z+Math.cos(P.h)*25,force)}
 let last=performance.now(),fovNow=62,farOn=null;const perf={acc:0,n:0,win:0,fps:60,good:0};let showFps=store.get('hk-fps')!=='0';
 let edgeTold=false;
 function frame(t){
@@ -2038,6 +2044,7 @@ function frame(t){
   if(import.meta.env.DEV&&window.__hkCam)window.__hkCam(camera,board);
   sky.position.copy(camera.position);
   if(state==='menu'||state==='garage')placeSun(state==='garage'?P.x:0,0,state==='garage'?P.z:0);else placeSun(P.x+Math.sin(P.h)*25,P.gy,P.z+Math.cos(P.h)*25);
+  lodTick();
   {const endR=Perf.mark('render');renderer.render(scene,camera);endR()}
   Perf.frameEnd(renderer,rawDt);
 }
@@ -2058,6 +2065,7 @@ if(import.meta.env.DEV)window.__hkBench=async(name,rideSec=8,steps=480)=>{
   const views={};
   const shot=(nm,set)=>{set(camera);W.grass&&W.grass.update(camera.position,1,SUN_DIR);sky.position.copy(camera.position);renderer.info.autoReset=false;renderer.info.reset();
     const t1=performance.now();renderer.render(scene,camera);const ms=performance.now()-t1;views[nm]={calls:renderer.info.render.calls,tris:renderer.info.render.triangles,ms:Math.round(ms*10)/10}};
+  lodTick(true);
   const s0=W.genStart,n0=W.route[0]||{x:s0.x+1,z:s0.z},a0=Math.atan2(n0.x-s0.x,n0.z-s0.z),y0=hAt(s0.x,s0.z);
   camera.fov=62;camera.near=0.08;camera.far=400;camera.updateProjectionMatrix();
   shot('ground',c=>{c.position.set(s0.x-Math.sin(a0)*6,y0+2.4,s0.z-Math.cos(a0)*6);c.lookAt(s0.x+Math.sin(a0)*20,y0+1,s0.z+Math.cos(a0)*20);placeSun(s0.x,y0,s0.z)});
