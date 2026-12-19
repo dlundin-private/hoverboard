@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Hoverklipp</title>
+<meta name="claude:search" content="Ett 3D-hoverboardspel i webbläsaren där brädans kanter är rakbladsvassa. Ju fortare man kör desto tjockare saker skär man igenom: gräs, buskar, häckar, små träd och till sist stora träd som faller. Man väljer rakblads- eller laserkant, kör i genererade kvarter eller riktiga platser från OpenStreetMap, spelar in egna banor med segment och jagar bästa tid på topplistor, som Strava. Man tävlar längs långa raksträckor genom ringar i ett stort genererat villaområde, i förstaperson eller tredjeperson, och kan bygga sin egen bräda i ett garage med form, färger, mönster och glöd. Låg-poly-grafik med ljusspår, påminner om arkadracing.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<canvas id="c" aria-label="Spelvärld"></canvas>
+
+<div id="hud" class="hidden">
+  <div class="grp">
+    <div class="chip" id="hTime"><b>0:00.0</b></div>
+    <div class="chip" id="hCp">Ring <b>1/7</b></div>
+    <div class="chip" id="hMow">Klippt <b>0 m²</b></div>
+    <div class="chip" id="hFell">Träd <b>0</b></div>
+  </div>
+  <div class="grp">
+    <div class="chip" id="speed"><b>0</b> km/h</div>
+    <button class="chip ib" id="bView" aria-label="Byt kameravy">🎥</button>
+    <button class="chip ib" id="bMute" aria-label="Ljud av eller på">🔊</button>
+    <button class="chip ib" id="bMenu" aria-label="Till menyn">☰</button>
+  </div>
+</div>
+<div id="status" class="chip hidden">
+  <div class="strow"><span class="dot"></span><span id="stText">Klipper från 32 km/h</span><span class="bar" title="Boost"><i id="boostBar"></i></span></div>
+  <div id="spd"><div id="spdFill"></div></div>
+</div>
+<canvas id="speedfx"></canvas>
+<div id="fps" class="hidden"></div>
+<div id="big"></div>
+<div id="toast"></div>
+
+<div id="touch" class="hidden">
+  <div id="stickZone"><div id="stickBase"></div><div id="stickKnob"></div><div id="tHint">Dra för att styra och gasa</div></div>
+  <button class="tbtn" id="tJump">Hopp</button>
+  <button class="tbtn" id="tBoost">Boost</button>
+</div>
+
+<div id="menu" class="overlay">
+  <div class="card">
+    <h1><span>Hoverklipp</span></h1>
+    <p class="sub">En hoverboard med vassa kanter. Ju fortare du kör, desto tjockare saker skär den igenom. Välj kant:</p>
+    <div class="edgePick"></div>
+    <dl class="ladder" id="ladder"></dl>
+    <div class="row"><button class="btn primary" id="bTracks">Banor och topplistor</button></div>
+    <h3 class="sect">Värld</h3>
+    <div class="opts" id="worldPick"></div>
+    <label id="seedWrap" style="margin-top:10px">Namn på genererat kvarter
+      <input id="seed" maxlength="60" autocomplete="off" spellcheck="false">
+    </label>
+    <p class="help" id="worldInfo" style="margin:10px 0 10px"></p>
+    <p id="best"></p>
+    <div class="row">
+      <button class="btn" id="bRace">Snabbtävling</button>
+      <button class="btn" id="bFree">Fri åkning</button>
+    </div>
+    <div class="row"><button class="btn" id="bGarage">Garaget</button><claude-share></claude-share></div>
+    <p class="help">Tangentbord: W och S för gas och broms, A och D styr, Shift för boost, mellanslag hoppar, V byter mellan förstaperson och tredjeperson, F visar bildfrekvensen. På mobilen styr vänster tumme, knapparna till höger ger boost och hopp, och 🎥 byter vy.</p>
+    <p class="help">Allt du skär laddar boosten. För långsamt in i en buske eller ett träd och du studsar. Grannarnas rabatter ger straff.</p>
+    <p class="note">Riktiga platser byggs från OpenStreetMap. Kartdata © OpenStreetMap-bidragsgivare, ODbL.</p>
+  </div>
+</div>
+
+<div id="tracks" class="overlay hidden">
+  <div class="card">
+    <div class="ghead"><h2>Banor</h2><button class="btn small" id="tClose">Stäng</button></div>
+    <p class="help" id="netNote"></p>
+    <div id="trackList" class="tlist"></div>
+    <div class="row" style="margin-top:14px"><button class="btn primary" id="bRec">Spela in ny bana</button></div>
+    <div class="row"><button class="btn" id="bSuggest">Spara kvarterets föreslagna bana</button></div>
+    <p class="help" id="recHint"></p>
+  </div>
+</div>
+
+<div id="tdetail" class="overlay hidden">
+  <div class="card">
+    <div class="ghead"><h2 id="dName"></h2><button class="btn small" id="dBack">Tillbaka</button></div>
+    <p class="help" id="dMeta"></p>
+    <h3 class="sect">Din kant</h3>
+    <div class="edgePick"></div>
+    <div class="row" style="margin-top:12px"><button class="btn primary" id="dRun">Kör banan</button></div>
+    <h3 class="sect">Hela banan</h3>
+    <div class="opts" id="dFilter"></div>
+    <ol class="board" id="dBoard"></ol>
+    <h3 class="sect">Segment</h3>
+    <div id="dSegs"></div>
+    <div class="row" style="margin-top:14px"><button class="btn" id="dDel">Ta bort banan</button></div>
+  </div>
+</div>
+
+<div id="saveDlg" class="overlay hidden">
+  <div class="card">
+    <h2>Spara banan</h2>
+    <p class="help" id="sMeta" style="margin:-6px 0 12px"></p>
+    <label>Banans namn<input id="sName" maxlength="40" autocomplete="off"></label>
+    <div id="sSegs"></div>
+    <p class="help" id="sErr" style="margin:0 0 10px"></p>
+    <div class="row"><button class="btn primary" id="sSave">Spara bana</button></div>
+    <div class="row"><button class="btn" id="sMore">Fortsätt spela in</button><button class="btn" id="sDrop">Släng</button></div>
+  </div>
+</div>
+
+<div id="importDlg" class="overlay hidden">
+  <div class="card">
+    <h2>Importera en riktig plats</h2>
+    <ol class="steps">
+      <li>Öppna <a href="https://www.openstreetmap.org/export" target="_blank" rel="noopener">openstreetmap.org/export</a> och zooma in på ditt område. Håll det till ungefär en kilometer åt varje håll.</li>
+      <li>Tryck på Exportera och spara filen map.osm.</li>
+      <li>Välj filen här och ge platsen ett namn.</li>
+    </ol>
+    <label>Platsens namn<input id="iName" maxlength="40" autocomplete="off" placeholder="Till exempel Lomma centrum"></label>
+    <label>Fil från OpenStreetMap<input id="iFile" type="file" accept=".osm,.xml,application/xml,text/xml,application/octet-stream"></label>
+    <p class="help" id="iStatus" style="margin:0 0 10px"></p>
+    <div class="row"><button class="btn primary" id="iGo">Importera</button><button class="btn" id="iCancel">Avbryt</button></div>
+    <p class="note">Kartdata © OpenStreetMap-bidragsgivare, ODbL.</p>
+  </div>
+</div>
+
+<div id="attr" class="hidden">© OpenStreetMap-bidragsgivare</div>
+
+<div id="recBar" class="hidden">
+  <span class="chip" id="recInfo">0 ringar</span>
+  <button class="rb primary" id="rRing">Sätt ring</button>
+  <button class="rb" id="rSplit">Dela segment</button>
+  <button class="rb" id="rUndo">Ångra</button>
+  <button class="rb" id="rDone">Klar</button>
+</div>
+
+<div id="garage" class="overlay bottom hidden">
+  <div class="card">
+    <div class="ghead"><h2>Garaget</h2><button class="btn primary small" id="gDone">Klar</button></div>
+    <div id="gOpts"></div>
+  </div>
+</div>
+
+<div id="result" class="overlay hidden">
+  <div class="card">
+    <h2 id="rTitle">I mål!</h2>
+    <dl class="stats" id="rStats"></dl>
+    <div class="row">
+      <button class="btn primary" id="bAgain">Kör igen</button>
+      <button class="btn" id="bMenu2">Meny</button>
+    </div>
+    <div class="row"><button class="btn" id="bBoard">Topplistan</button></div>
+  </div>
+</div>
+
+<script type="module" src="/src/game.js"></script>
+</body>
+</html>
