@@ -108,7 +108,13 @@
 
 <div id="importDlg" class="overlay hidden">
   <div class="card">
-    <h2>Importera en riktig plats</h2>
+    <h2>Hämta en riktig plats</h2>
+    <label>Sök plats<input id="iSearch" maxlength="80" autocomplete="off" placeholder="Till exempel Stortorget, Lund"></label>
+    <div class="row"><button class="btn primary" id="iFind">Sök</button></div>
+    <div id="iHits" class="hits"></div>
+    <label>Områdets storlek<select id="iSize"><option value="300">600 × 600 m</option><option value="450" selected>900 × 900 m</option><option value="620">1 200 × 1 200 m</option></select></label>
+    <p class="help" id="iStatus" style="margin:0 0 10px"></p>
+    <details><summary>Eller importera en fil</summary>
     <ol class="steps">
       <li>Öppna <a href="https://www.openstreetmap.org/export" target="_blank" rel="noopener">openstreetmap.org/export</a> och zooma in på ditt område. Håll det till ungefär en kilometer åt varje håll.</li>
       <li>Tryck på Exportera och spara filen map.osm.</li>
@@ -116,9 +122,10 @@
     </ol>
     <label>Platsens namn<input id="iName" maxlength="40" autocomplete="off" placeholder="Till exempel Lomma centrum"></label>
     <label>Fil från OpenStreetMap<input id="iFile" type="file" accept=".osm,.xml,application/xml,text/xml,application/octet-stream"></label>
-    <p class="help" id="iStatus" style="margin:0 0 10px"></p>
-    <div class="row"><button class="btn primary" id="iGo">Importera</button><button class="btn" id="iCancel">Avbryt</button></div>
-    <p class="note">Kartdata © OpenStreetMap-bidragsgivare, ODbL.</p>
+    <div class="row"><button class="btn" id="iGo">Importera filen</button></div>
+    </details>
+    <div class="row"><button class="btn" id="iCancel">Avbryt</button></div>
+    <p class="note">Kartdata © OpenStreetMap-bidragsgivare, ODbL. Höjddata: Mapzen/AWS Terrain Tiles.</p>
   </div>
 </div>
 

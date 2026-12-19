@@ -57,11 +57,11 @@ export function buildPhysics(W, terrain) {
 
   // mark
   if (terrain) {
-    // Rapier-heightfield: (nrows+1)×(ncols+1) höjder, kolumnvis; rader längs x, kolumner längs z
-    const nrows = terrain.nx - 1, ncols = terrain.nz - 1;
+    // Rapier-heightfield: (nrows+1)×(ncols+1) höjder lagrade kolumnvis,
+    // rader längs z och kolumner längs x: index = i·(nrows+1) + j
+    const nrows = terrain.nz - 1, ncols = terrain.nx - 1;
     const h = new Float32Array(terrain.nx * terrain.nz);
-    for (let i = 0; i < terrain.nx; i++) for (let j = 0; j < terrain.nz; j++) h[j * terrain.nx + i] = terrain.heights[j * terrain.nx + i];
-    // kolumnvis lagring: index = col*(nrows+1)+row  -> col=j (z), row=i (x)
+    for (let i = 0; i < terrain.nx; i++) for (let j = 0; j < terrain.nz; j++) h[i * terrain.nz + j] = terrain.heights[j * terrain.nx + i];
     const sx = terrain.maxX - terrain.minX, sz = terrain.maxZ - terrain.minZ;
     const desc = RAPIER.ColliderDesc.heightfield(nrows, ncols, h, { x: sx, y: 1, z: sz })
       .setTranslation((terrain.minX + terrain.maxX) / 2, 0, (terrain.minZ + terrain.maxZ) / 2)
@@ -90,7 +90,7 @@ function baseY(o, W) { return W.heightAt ? W.heightAt(o.cx ?? o.x ?? (o.x0 + o.x
 function addObstacle(o, W) {
   if (!o.h || o.t === 'bed') return;
   let desc;
-  const y0 = baseY(o, W);
+  const y0 = o.y0 ?? baseY(o, W);
   if (o.t === 'b') {
     desc = RAPIER.ColliderDesc.cuboid((o.x1 - o.x0) / 2, o.h / 2, (o.z1 - o.z0) / 2)
       .setTranslation((o.x0 + o.x1) / 2, y0 + o.h / 2, (o.z0 + o.z1) / 2);
@@ -122,6 +122,12 @@ function prismCollider(pts, yb, yt) {
   const contour = []; for (let i = 0; i < n; i++) contour.push(new THREE.Vector2(pts[i * 2], pts[i * 2 + 1]));
   for (const t of THREE.ShapeUtils.triangulateShape(contour, [])) idx.push(n + t[0], n + t[1], n + t[2], t[0], t[2], t[1]);
   return RAPIER.ColliderDesc.trimesh(verts, new Uint32Array(idx));
+}
+
+/** Markhöjd enligt fysiken (för tester). */
+export function groundAt(x, z) {
+  const hit = S.world.castRay(new RAPIER.Ray({ x, y: 500, z }, { x: 0, y: -1, z: 0 }), 1000, true, undefined, G_WORLD << 16 | G_WORLD);
+  return hit ? 500 - hit.timeOfImpact : null;
 }
 
 /** Tar bort ett skuret hinder ur fysiken. */

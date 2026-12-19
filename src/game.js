@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import * as Phys from './physics/rapier.js';
+import * as Places from './world/places.js';
 await Phys.initPhysics();
 const $=id=>document.getElementById(id);
 const clamp=(v,a,b)=>v<a?a:v>b?b:v;
@@ -97,6 +98,12 @@ const ringMat={
 
 // ---------- världen
 let world=null,W=null;
+// terräng: höjdrutnät för riktiga platser (null = platt mark)
+let TER=null;
+function hAt(x,z){if(!TER)return 0;const fx=clamp((x-TER.x0)/TER.s,0,TER.nx-1.001),fz=clamp((z-TER.z0)/TER.s,0,TER.nz-1.001),i=Math.floor(fx),j=Math.floor(fz),ax=fx-i,az=fz-j,h=TER.heights,n=TER.nx;
+  return h[j*n+i]*(1-ax)*(1-az)+h[j*n+i+1]*ax*(1-az)+h[(j+1)*n+i]*(1-ax)*az+h[(j+1)*n+i+1]*ax*az}
+function terFrom(t){if(!t||!(t.s>0)||!Array.isArray(t.h)||t.h.length!==t.nx*t.nz||t.nx<2||t.nz<2)return null;const heights=Float32Array.from(t.h,v=>v/10);
+  return{s:t.s,x0:t.x0,z0:t.z0,nx:t.nx,nz:t.nz,heights,sea:isFinite(t.o)?-t.o/10+0.3:-1e9,minX:t.x0,maxX:t.x0+(t.nx-1)*t.s,minZ:t.z0,maxZ:t.z0+(t.nz-1)*t.s}}
 const D=new THREE.Object3D();
 const tmpC=new THREE.Color();
 const falls=[],recentBurn=[];
@@ -142,22 +149,22 @@ function newBuilder(key,minX,maxX,minZ,maxZ){
   B.rectFree=(x0,x1,z0,z1,m)=>{
     for(let j=cj(z0-m);j<=cj(z1+m);j++)for(let i=ci(x0-m);i<=ci(x1+m);i++)for(const o of B.ogrid[j*onx+i])if(obsOverlap(o,x0,x1,z0,z1,m))return false;
     return true};
-  B.inst=(geom,mat,x,y,z,sx,sy,sz,ry=0)=>{const k=geom.uuid+'|'+mat.uuid;let b=B.batches.get(k);if(!b){b={geom,mat,list:[]};B.batches.set(k,b)}b.list.push([x,y,z,sx,sy,sz,ry])};
+  B.inst=(geom,mat,x,y,z,sx,sy,sz,ry=0)=>{const k=geom.uuid+'|'+mat.uuid;let b=B.batches.get(k);if(!b){b={geom,mat,list:[]};B.batches.set(k,b)}b.list.push([x,y+hAt(x,z),z,sx,sy,sz,ry])};
   B.flat=(x0,x1,z0,z1,y,mat)=>B.inst(G.flat,mat,(x0+x1)/2,y,(z0+z1)/2,x1-x0,1,z1-z0);
   B.box=(x0,x1,z0,z1,y0,h,mat,col=true)=>{B.inst(G.box,mat,(x0+x1)/2,y0+h/2,(z0+z1)/2,x1-x0,h,z1-z0);if(col)B.addObs({t:'b',x0,x1,z0,z1,h:y0+h})};
   B.tree=(x,z,s,fixed)=>{
     if(fixed){B.inst(G.trunk,M.trunk,x,0,z,s,2.2*s,s);B.inst(G.crown,houseMats[6],x,3.7*s,z,2*s,2.3*s,2*s,rnd()*6);return}
-    const t={x,z,s,ry:rnd()*6.28,c:B.pick(LEAF),alive:true,i:B.trees.length};B.trees.push(t);
+    const t={x,z,y:hAt(x,z),s,ry:rnd()*6.28,c:B.pick(LEAF),alive:true,i:B.trees.length};B.trees.push(t);
     B.addObs({t:'c',x,z,r:0.45*s,h:99,kind:s<1.02?'small':'big',ref:t});
   };
-  B.bush=(x,z)=>{const r=B.R(0.7,1.25);const b={x,z,r,ry:rnd()*6.28,alive:true,i:B.bushes.length};B.bushes.push(b);B.addObs({t:'c',x,z,r:r*0.9,h:r*1.35,kind:'bush',ref:b})};
+  B.bush=(x,z)=>{const r=B.R(0.7,1.25);const b={x,z,y:hAt(x,z),r,ry:rnd()*6.28,alive:true,i:B.bushes.length};B.bushes.push(b);B.addObs({t:'c',x,z,r:r*0.9,h:r*1.35,kind:'bush',ref:b})};
   B.bed=(x0,x1,z0,z1,poly)=>{
     const b={t:'bed',x0,x1,z0,z1,fl:[],poly:poly||null};B.beds.push(b);B.addObs(b);
     if(!poly)B.inst(G.box,M.soil,(x0+x1)/2,0.06,(z0+z1)/2,x1-x0,0.12,z1-z0);
     const mix=rnd()<0.4,c0=B.pick(FLOWER);
     for(let x=x0+0.22;x<x1-0.1;x+=0.4)for(let z=z0+0.22;z<z1-0.1;z+=0.4){
       const fx=x+B.R(-0.08,0.08),fz=z+B.R(-0.08,0.08);if(poly&&!pip(poly,fx,fz))continue;if(B.flowers.length>6000)return;
-      b.fl.push(B.flowers.length);B.flowers.push({x:fx,z:fz,h:B.R(0.5,0.74),c:mix?B.pick(FLOWER):c0,alive:true});
+      b.fl.push(B.flowers.length);B.flowers.push({x:fx,z:fz,y:hAt(fx,fz),h:B.R(0.5,0.74),c:mix?B.pick(FLOWER):c0,alive:true});
     }
   };
   // häck/staket/mur längs en sträcka i valfri riktning, delad i bitar som kan skäras
@@ -170,7 +177,7 @@ function newBuilder(key,minX,maxX,minZ,maxZ){
       const a0=k*st+(kind==='fence'?0.04:0),a1=(k+1)*st-(kind==='fence'?0.04:0),len=a1-a0,cx=ax+ux*(a0+a1)/2,cz=az+uz*(a0+a1)/2;
       const ex=Math.abs(ux)*len/2+Math.abs(uz)*th/2,ez=Math.abs(uz)*len/2+Math.abs(ux)*th/2;
       if(wallK){B.inst(G.box,M.wall,cx,hh/2,cz,len,hh,th,ry);B.addObs({t:'o',cx,cz,hl:len/2,hw:th/2,cs,sn,h:hh,x0:cx-ex,x1:cx+ex,z0:cz-ez,z1:cz+ez});continue}
-      const rec={cx,cz,len,th,ry,h:hh,alive:true};const arr=hedge?B.hedges:B.fences;rec.i=arr.length;arr.push(rec);
+      const rec={cx,cz,y:hAt(cx,cz),len,th,ry,h:hh,alive:true};const arr=hedge?B.hedges:B.fences;rec.i=arr.length;arr.push(rec);
       B.addObs({t:'o',cx,cz,hl:len/2+(hedge?0:0.04),hw:th/2,cs,sn,h:hh,kind,ref:rec,x0:cx-ex-0.05,x1:cx+ex+0.05,z0:cz-ez-0.05,z1:cz+ez+0.05});
       if(!hedge){const px=ax+ux*k*st,pz=az+uz*k*st;B.inst(G.box,M.fence,px,0.6,pz,0.16,1.2*hh/1.0,0.16,ry)}
     }
@@ -186,13 +193,13 @@ function finishWorld(B,route,start,extra){
     im.frustumCulled=false;world.add(im);
   }
   // gräs i rutor (chunks) så att det som inte syns inte ritas
-  const T={x:[],z:[],h:[],ry:[],ax:[],az:[],w:[],a:[],c:[]};
+  const T={x:[],z:[],y:[],h:[],ry:[],ax:[],az:[],w:[],a:[],c:[]};
   for(const r of regions){
     for(let x=r.x0+r.s/2;x<r.x1;x+=r.s)for(let z=r.z0+r.s/2;z<r.z1;z+=r.s){
       const px=x+R(-0.4,0.4)*r.s,pz=z+R(-0.4,0.4)*r.s;
       if(r.poly&&!pip(r.poly,px,pz))continue;
       if(!B.rectFree(px,px,pz,pz,0.2))continue;
-      T.x.push(px);T.z.push(pz);T.h.push(R(r.h0,r.h1));T.ry.push(rnd()*6.283);T.ax.push(R(-0.16,0.16));T.az.push(R(-0.16,0.16));T.w.push(R(0.8,1.45)*Math.max(1,r.s/0.85));T.a.push(r.s*r.s);
+      T.x.push(px);T.z.push(pz);T.y.push(hAt(px,pz));T.h.push(R(r.h0,r.h1));T.ry.push(rnd()*6.283);T.ax.push(R(-0.16,0.16));T.az.push(R(-0.16,0.16));T.w.push(R(0.8,1.45)*Math.max(1,r.s/0.85));T.a.push(r.s*r.s);
       tmpC.setHSL(r.hue+R(-0.03,0.04),R(0.45,0.62),R(0.27,0.4));T.c.push(tmpC.r,tmpC.g,tmpC.b);
     }
   }
@@ -200,7 +207,7 @@ function finishWorld(B,route,start,extra){
   const w=Object.assign({
     seed:B.key,obs,beds,flowers,trees,bushes,hedges,fences,n,minX,maxX,minZ,maxZ,
     ogrid:B.ogrid,ox:B.ox,oz:B.oz,onx:B.onx,onz:B.onz,gox,goz,gnx:Math.ceil((maxX-minX+40)/CS)+1,gnz:Math.ceil((maxZ-minZ+40)/CS)+1,
-    tx:Float32Array.from(T.x),tz:Float32Array.from(T.z),th0:Float32Array.from(T.h),th:Float32Array.from(T.h),
+    tx:Float32Array.from(T.x),tz:Float32Array.from(T.z),ty:Float32Array.from(T.y),th0:Float32Array.from(T.h),th:Float32Array.from(T.h),
     ry:Float32Array.from(T.ry),ax:Float32Array.from(T.ax),az:Float32Array.from(T.az),tw:Float32Array.from(T.w),ta:Float32Array.from(T.a),
     col0:Float32Array.from(T.c),totalArea:0,tChunk:new Int32Array(n),tLocal:new Int32Array(n),chunks:[],dirtyCh:[],
   },extra||{});
@@ -217,7 +224,7 @@ function finishWorld(B,route,start,extra){
     if(!counts[c])continue;
     const geo=G.grass.clone();geo._chunk=true;
     const cx=gox+(c%cnx+0.5)*CHUNK,cz=goz+(Math.floor(c/cnx)+0.5)*CHUNK;
-    geo.boundingSphere=new THREE.Sphere(new THREE.Vector3(cx,0.8,cz),CHUNK*0.72+2);
+    geo.boundingSphere=new THREE.Sphere(new THREE.Vector3(cx,hAt(cx,cz)+0.8,cz),CHUNK*0.72+(TER?8:2));
     const mesh=new THREE.InstancedMesh(geo,M.grass,counts[c]);mesh.frustumCulled=true;
     const ch={mesh,min:1e9,max:-1,dirty:false,cx,cz};byIdx[c]=ch;w.chunks.push(ch);world.add(mesh);
   }
@@ -234,12 +241,14 @@ function finishWorld(B,route,start,extra){
   world.add(w.heads,w.stems);
   route[route.length-1].finish=true;
   w.genRoute=route;w.genStart=start;w.rings=[];setRoute(route,start);w.routeLen=routeLength(route,start);
-  Phys.buildPhysics(w,w.terrain);
+  w.heightAt=hAt;w.terrain=TER;
+  Phys.buildPhysics(w,TER);
   return w;
 }
 
 // ---------- genererat kvarter
 function buildWorld(seedStr){
+  TER=null;
   const seedKey=(seedStr||'').trim().toLowerCase()||'mitt kvarter';
   const pre=rngFrom(hashStr(seedKey));
   const widths=(p1,p2)=>{const a=[];let tot=ROAD;while(tot<330){const r=pre(),w=r<p1?36:r<p2?80:124;a.push(w);tot+=w+ROAD}return a};
@@ -393,21 +402,42 @@ function osmToWorld(osm,name){
   for(const nd of osm.nodes.values()){if(nd.tags&&nd.tags.natural==='tree'){const x=Math.round((nd.lon-lon0)*kx*10)/10,z=Math.round(-(nd.lat-lat0)*kz*10)/10;if(inB(x,z,0))d.trees.push(x,z)}}
   return d;
 }
+// markyta som följer höjden; ytornas färger målas in per hörn
+const AREA_COL={grass:0x88a846,park:0x88a846,scrub:0x88a846,wood:0x4f7d36,water:0x4f8fbf,pitch:0x62a445,paved:0xbab4a8,flower:0x5a3c27};
+let terMat=null;
+function terrainMesh(areas,minX,maxX,minZ,maxZ){
+  if(!terMat){terMat=new THREE.MeshLambertMaterial({color:0xffffff,vertexColors:true});patterned(terMat,'grass')}
+  const st=TER.s/2,x0=Math.max(TER.minX,minX-160),x1=Math.min(TER.maxX,maxX+160),z0=Math.max(TER.minZ,minZ-160),z1=Math.min(TER.maxZ,maxZ+160);
+  const nx=Math.floor((x1-x0)/st)+1,nz=Math.floor((z1-z0)/st)+1;
+  const pos=new Float32Array(nx*nz*3),col=new Float32Array(nx*nz*3),c=new THREE.Color(0x5c973c);
+  const sea=new THREE.Color(AREA_COL.water);
+  for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){const k=j*nx+i,x=x0+i*st,z=z0+j*st,y=hAt(x,z),cc=y<TER.sea?sea:c;pos[k*3]=x;pos[k*3+1]=y;pos[k*3+2]=z;col[k*3]=cc.r;col[k*3+1]=cc.g;col[k*3+2]=cc.b}
+  for(const a of areas){const cc=AREA_COL[a.kind];if(cc==null)continue;c.setHex(cc);
+    const i0=Math.max(0,Math.ceil((a.bb.x0-x0)/st)),i1=Math.min(nx-1,Math.floor((a.bb.x1-x0)/st)),j0=Math.max(0,Math.ceil((a.bb.z0-z0)/st)),j1=Math.min(nz-1,Math.floor((a.bb.z1-z0)/st));
+    for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){if(!pip(a.p,x0+i*st,z0+j*st))continue;const k=(j*nx+i)*3;col[k]=c.r;col[k+1]=c.g;col[k+2]=c.b}}
+  const idx=new Uint32Array((nx-1)*(nz-1)*6);let q=0;
+  for(let j=0;j<nz-1;j++)for(let i=0;i<nx-1;i++){const a=j*nx+i,b=a+1,cI=a+nx,dI=cI+1;idx[q++]=a;idx[q++]=cI;idx[q++]=b;idx[q++]=b;idx[q++]=cI;idx[q++]=dI}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setAttribute('color',new THREE.BufferAttribute(col,3));g.setIndex(new THREE.BufferAttribute(idx,1));g.computeVertexNormals();g._own=true;
+  return new THREE.Mesh(g,terMat);
+}
 function worldStats(d){return{roads:d.roads.length,bld:d.bld.length,hedge:d.hedge.length,fence:d.fence.length,trees:d.trees.length/2,areas:d.areas.length}}
 function validFlat(a,min){if(!Array.isArray(a)||a.length<min)return null;for(const v of a)if(typeof v!=='number'||!isFinite(v)||Math.abs(v)>5000)return null;return a}
 function buildWorldFromData(d,key){
   const b=Array.isArray(d.b)&&d.b.length===4&&d.b.every(v=>isFinite(v))?d.b:[-400,400,-400,400];
   const minX=Math.max(-700,b[0]),maxX=Math.min(700,b[1]),minZ=Math.max(-700,b[2]),maxZ=Math.min(700,b[3]);
+  TER=terFrom(d.ter);
   const B=newBuilder(key,minX,maxX,minZ,maxZ);const{R,rnd}=B;
   const inB=(x,z,m=0)=>x>minX-m&&x<maxX+m&&z>minZ-m&&z<maxZ+m;
-  B.flat(minX-160,maxX+160,minZ-160,maxZ+160,0,M.ground);
+  if(!TER)B.flat(minX-160,maxX+160,minZ-160,maxZ+160,0,M.ground);
+  const terAreas=[];
   // ytor
   const areaGeo={},AREA={grass:[M.meadow,0.012],park:[M.meadow,0.012],wood:[M.forest,0.011],scrub:[M.meadow,0.012],water:[M.water,0.015],pitch:[M.lawn,0.013],paved:[M.walk,0.014],flower:[M.soil,0.016]};
   let grassA=0;const grassPolys=[];
   for(const a of(Array.isArray(d.areas)?d.areas:[])){
     const kind=a[0],p=validFlat(a.slice(1),6);if(!p||!AREA[kind])continue;
     const sh=new THREE.Shape();sh.moveTo(p[0],-p[1]);for(let i=2;i<p.length;i+=2)sh.lineTo(p[i],-p[i+1]);
-    try{const g=new THREE.ShapeGeometry(sh);g.rotateX(-Math.PI/2);g.translate(0,AREA[kind][1],0);(areaGeo[kind]=areaGeo[kind]||[]).push(g)}catch(e){}
+    terAreas.push({kind,p,bb:bboxOf(p)});
+    if(!TER)try{const g=new THREE.ShapeGeometry(sh);g.rotateX(-Math.PI/2);g.translate(0,AREA[kind][1],0);(areaGeo[kind]=areaGeo[kind]||[]).push(g)}catch(e){}
     const bb=bboxOf(p),ar=polyArea(p);
     if(kind==='grass'){grassA+=ar;grassPolys.push({p,bb})}
     else if(kind==='wood'){const nt=Math.min(250,Math.round(ar/90));for(let k=0,n=0;k<nt*4&&n<nt;k++){const x=R(bb.x0,bb.x1),z=R(bb.z0,bb.z1);if(!inB(x,z)||!pip(p,x,z)||!B.rectFree(x,x,z,z,2.2))continue;B.tree(x,z,R(0.8,1.5));n++}
@@ -417,27 +447,31 @@ function buildWorldFromData(d,key){
     else if(kind==='flower'&&ar<2000)B.bed(bb.x0,bb.x1,bb.z0,bb.z1,p);
   }
   for(const[kind,list]of Object.entries(areaGeo)){const g=mergeGeos(list);g._own=true;const m=new THREE.Mesh(g,AREA[kind][0]);world.add(m)}
+  if(TER)world.add(terrainMesh(terAreas,minX,maxX,minZ,maxZ));
   // vägar
   const roadPts=[];const rg={r:[],p:[]};
   for(const r of(Array.isArray(d.roads)?d.roads:[])){
     const cls=r[0]==='r'?'r':'p',wd=clamp(+r[1]||6,1.5,20),p=validFlat(r.slice(2),4);if(!p)continue;
-    const arr=rg[cls],y=cls==='r'?0.03:0.025,hw=wd/2;
+    const arr=rg[cls],y=(cls==='r'?0.03:0.025)+(TER?0.07:0),hw=wd/2,Y=(x,z)=>y+hAt(x,z);
     for(let i=0;i<p.length-2;i+=2){const ax=p[i],az=p[i+1],bx=p[i+2],bz=p[i+3],L=Math.hypot(bx-ax,bz-az);if(L<0.01)continue;
       const nx=-(bz-az)/L*hw,nz=(bx-ax)/L*hw;
-      arr.push(ax+nx,y,az+nz,bx+nx,y,bz+nz,bx-nx,y,bz-nz, ax+nx,y,az+nz,bx-nx,y,bz-nz,ax-nx,y,az-nz);
+      const sub=TER?Math.max(1,Math.ceil(L/2.5)):1;
+      for(let q=0;q<sub;q++){const a0=q/sub,a1=(q+1)/sub,x0=ax+(bx-ax)*a0,z0=az+(bz-az)*a0,x1=ax+(bx-ax)*a1,z1=az+(bz-az)*a1;
+        arr.push(x0+nx,Y(x0+nx,z0+nz),z0+nz,x1+nx,Y(x1+nx,z1+nz),z1+nz,x1-nx,Y(x1-nx,z1-nz),z1-nz, x0+nx,Y(x0+nx,z0+nz),z0+nz,x1-nx,Y(x1-nx,z1-nz),z1-nz,x0-nx,Y(x0-nx,z0-nz),z0-nz)}
       if(cls==='r'&&wd>=5)for(let s=0;s<L;s+=25)roadPts.push(ax+(bx-ax)*s/L,az+(bz-az)*s/L)}
-    for(let i=0;i<p.length;i+=2){const cx=p[i],cz=p[i+1];for(let k=0;k<8;k++){const a0=k/8*Math.PI*2,a1=(k+1)/8*Math.PI*2;arr.push(cx,y,cz,cx+Math.cos(a1)*hw,y,cz+Math.sin(a1)*hw,cx+Math.cos(a0)*hw,y,cz+Math.sin(a0)*hw)}}
+    for(let i=0;i<p.length;i+=2){const cx=p[i],cz=p[i+1];for(let k=0;k<8;k++){const a0=k/8*Math.PI*2,a1=(k+1)/8*Math.PI*2;{const ex1=cx+Math.cos(a1)*hw,ez1=cz+Math.sin(a1)*hw,ex0=cx+Math.cos(a0)*hw,ez0=cz+Math.sin(a0)*hw;arr.push(cx,Y(cx,cz),cz,ex1,Y(ex1,ez1),ez1,ex0,Y(ex0,ez0),ez0)}}}
   }
   for(const[cls,arr]of Object.entries(rg)){if(!arr.length)continue;const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(arr),3));g.computeVertexNormals();g._own=true;
-    const m=new THREE.Mesh(g,cls==='r'?M.road:M.path);m.material.side=THREE.DoubleSide;world.add(m)}
+    const m=new THREE.Mesh(g,cls==='r'?M.road:M.path);m.material.side=THREE.DoubleSide;m.material.polygonOffset=true;m.material.polygonOffsetFactor=-1;m.material.polygonOffsetUnits=-4;world.add(m)}
   // byggnader
   const bl=[];
   for(const bd of(Array.isArray(d.bld)?d.bld:[])){
     const h=clamp(+bd[0]||7,2,40),p=validFlat(bd.slice(1),6);if(!p)continue;const bb=bboxOf(p);if(!inB((bb.x0+bb.x1)/2,(bb.z0+bb.z1)/2,30))continue;
     const sh=new THREE.Shape();sh.moveTo(p[0],-p[1]);for(let i=2;i<p.length;i+=2)sh.lineTo(p[i],-p[i+1]);
-    try{const g=new THREE.ExtrudeGeometry(sh,{depth:h,bevelEnabled:false,curveSegments:1});g.rotateX(-Math.PI/2);
+    let base=0;if(TER){base=1e9;for(let i=0;i<p.length;i+=2)base=Math.min(base,hAt(p[i],p[i+1]));base-=0.3}
+    try{const g=new THREE.ExtrudeGeometry(sh,{depth:h,bevelEnabled:false,curveSegments:1});g.rotateX(-Math.PI/2);g.translate(0,base,0);
       tmpC.setHex(B.pick([0x8e2b1f,0xe2c36b,0xefebe2,0xa8c2d6,0xb3ada4,0xd9cdb4,0x9c4a32]));g._col=[tmpC.r,tmpC.g,tmpC.b];tmpC.setHex(B.pick([0x3b3e44,0x4a4644,0x6b2f24,0x55585e]));g._roof=[tmpC.r,tmpC.g,tmpC.b];bl.push(g)}catch(e){continue}
-    B.addObs({t:'p',pts:p,h,x0:bb.x0,x1:bb.x1,z0:bb.z0,z1:bb.z1});
+    B.addObs({t:'p',pts:p,h,y0:base,x0:bb.x0,x1:bb.x1,z0:bb.z0,z1:bb.z1});
   }
   if(bl.length){const g=mergeGeos(bl,true);g._own=true;world.add(new THREE.Mesh(g,M.bld))}
   // häckar, staket, murar
@@ -471,30 +505,30 @@ function routeLength(route,start){let len=0,prev=start;for(const p of route){len
 function setRoute(route,start){
   for(const m of W.rings)world.remove(m);
   let prev=start;
-  W.rings=route.map(p=>{const m=new THREE.Mesh(G.ring,ringMat.later);m.position.set(p.x,3.2,p.z);m.rotation.y=Math.atan2(p.x-prev.x,p.z-prev.z);prev=p;world.add(m);return m});
+  W.rings=route.map(p=>{const m=new THREE.Mesh(G.ring,ringMat.later);m.position.set(p.x,hAt(p.x,p.z)+3.2,p.z);m.rotation.y=Math.atan2(p.x-prev.x,p.z-prev.z);prev=p;world.add(m);return m});
   W.route=route;W.start=start;
 }
 function resetCounters(){W.cutArea=0;W.flowersCut=0;W.cut={bush:0,hedge:0,fence:0,small:0,big:0};W.hedgeM=0}
 function cellOf(x,z){const gx=clamp(Math.floor((x-W.gox)/CS),0,W.gnx-1),gz=clamp(Math.floor((z-W.goz)/CS),0,W.gnz-1);return gz*W.gnx+gx}
-function setTuft(i){D.position.set(W.tx[i],0,W.tz[i]);D.rotation.set(W.ax[i],W.ry[i],W.az[i]);D.scale.set(W.tw[i],W.th[i],W.tw[i]);D.updateMatrix();W.chunkAt[W.tChunk[i]].mesh.setMatrixAt(W.tLocal[i],D.matrix)}
+function setTuft(i){D.position.set(W.tx[i],W.ty[i],W.tz[i]);D.rotation.set(W.ax[i],W.ry[i],W.az[i]);D.scale.set(W.tw[i],W.th[i],W.tw[i]);D.updateMatrix();W.chunkAt[W.tChunk[i]].mesh.setMatrixAt(W.tLocal[i],D.matrix)}
 function setTuftColor(i,c){W.chunkAt[W.tChunk[i]].mesh.setColorAt(W.tLocal[i],c)}
 function setFlower(i){
   const f=W.flowers[i],s=f.alive?1:0;D.rotation.set(0,0,0);
-  D.position.set(f.x,f.h,f.z);D.scale.set(s,s,s);D.updateMatrix();W.heads.setMatrixAt(i,D.matrix);
-  D.position.set(f.x,0,f.z);D.scale.set(s,f.h*s,s);D.updateMatrix();W.stems.setMatrixAt(i,D.matrix);
+  D.position.set(f.x,f.y+f.h,f.z);D.scale.set(s,s,s);D.updateMatrix();W.heads.setMatrixAt(i,D.matrix);
+  D.position.set(f.x,f.y,f.z);D.scale.set(s,f.h*s,s);D.updateMatrix();W.stems.setMatrixAt(i,D.matrix);
 }
 function setTree(i){
-  const t=W.trees[i];D.rotation.set(0,0,0);D.position.set(t.x,0,t.z);
+  const t=W.trees[i];D.rotation.set(0,0,0);D.position.set(t.x,t.y,t.z);
   if(t.alive)D.scale.set(t.s,2.2*t.s,t.s);else D.scale.set(t.s*1.08,0.32,t.s*1.08);
   D.updateMatrix();W.trunks.setMatrixAt(i,D.matrix);
-  const k=t.alive?1:0;D.position.set(t.x,3.7*t.s,t.z);D.rotation.set(0,t.ry,0);D.scale.set(2*t.s*k,2.3*t.s*k,2*t.s*k);D.updateMatrix();W.crowns.setMatrixAt(i,D.matrix);
+  const k=t.alive?1:0;D.position.set(t.x,t.y+3.7*t.s,t.z);D.rotation.set(0,t.ry,0);D.scale.set(2*t.s*k,2.3*t.s*k,2*t.s*k);D.updateMatrix();W.crowns.setMatrixAt(i,D.matrix);
 }
 function setBush(i){
   const b=W.bushes[i];D.rotation.set(0,b.ry,0);
-  if(b.alive){D.position.set(b.x,b.r*0.55,b.z);D.scale.set(b.r,b.r*0.85,b.r)}else{D.position.set(b.x,0.05,b.z);D.scale.set(b.r*0.6,b.r*0.14,b.r*0.6)}
+  if(b.alive){D.position.set(b.x,b.y+b.r*0.55,b.z);D.scale.set(b.r,b.r*0.85,b.r)}else{D.position.set(b.x,b.y+0.05,b.z);D.scale.set(b.r*0.6,b.r*0.14,b.r*0.6)}
   D.updateMatrix();W.bushMesh.setMatrixAt(i,D.matrix);
 }
-function setLinePiece(mesh,h,i,stub){const hh=h.alive?h.h:stub;D.rotation.set(0,h.ry,0);D.position.set(h.cx,hh/2,h.cz);D.scale.set(h.len,hh,h.th);D.updateMatrix();mesh.setMatrixAt(i,D.matrix)}
+function setLinePiece(mesh,h,i,stub){const hh=h.alive?h.h:stub;D.rotation.set(0,h.ry,0);D.position.set(h.cx,h.y+hh/2,h.cz);D.scale.set(h.len,hh,h.th);D.updateMatrix();mesh.setMatrixAt(i,D.matrix)}
 function setFence(i){setLinePiece(W.fenceMesh,W.fences[i],i,0.22)}
 function setHedge(i){setLinePiece(W.hedgeMesh,W.hedges[i],i,0.28)}
 function resetWorld(){
@@ -675,19 +709,19 @@ const arrow=new THREE.Mesh(new THREE.ConeGeometry(0.32,1,8).rotateX(Math.PI/2),n
 const beam=new THREE.Mesh(new THREE.CylinderGeometry(0.6,0.6,70,12,1,true),new THREE.MeshBasicMaterial({color:0xff6a1a,transparent:true,opacity:0.16,depthWrite:false}));scene.add(beam);
 
 // ---------- partiklar
-const PN=1600,pPos=new Float32Array(PN*3),pCol=new Float32Array(PN*3),pVel=new Float32Array(PN*3),pLife=new Float32Array(PN),pGrav=new Float32Array(PN);
+const PN=1600,pPos=new Float32Array(PN*3),pCol=new Float32Array(PN*3),pVel=new Float32Array(PN*3),pLife=new Float32Array(PN),pGrav=new Float32Array(PN),pFloor=new Float32Array(PN);
 for(let i=0;i<PN;i++)pPos[i*3+1]=-50;
 const pGeo=new THREE.BufferGeometry();pGeo.setAttribute('position',new THREE.BufferAttribute(pPos,3));pGeo.setAttribute('color',new THREE.BufferAttribute(pCol,3));
 const pts=new THREE.Points(pGeo,new THREE.PointsMaterial({size:0.17,vertexColors:true}));pts.frustumCulled=false;scene.add(pts);
 let pHead=0;
-function spawn(x,y,z,vx,vy,vz,r,g,b,gr=11){const i=pHead;pGrav[i]=gr;pHead=(pHead+1)%PN;pPos[i*3]=x;pPos[i*3+1]=y;pPos[i*3+2]=z;pVel[i*3]=vx;pVel[i*3+1]=vy;pVel[i*3+2]=vz;pCol[i*3]=r;pCol[i*3+1]=g;pCol[i*3+2]=b;pLife[i]=0.7+Math.random()*0.9}
+function spawn(x,y,z,vx,vy,vz,r,g,b,gr=11){const i=pHead;pFloor[i]=hAt(x,z);y+=pFloor[i];pGrav[i]=gr;pHead=(pHead+1)%PN;pPos[i*3]=x;pPos[i*3+1]=y;pPos[i*3+2]=z;pVel[i*3]=vx;pVel[i*3+1]=vy;pVel[i*3+2]=vz;pCol[i*3]=r;pCol[i*3+1]=g;pCol[i*3+2]=b;pLife[i]=0.7+Math.random()*0.9}
 function burst(x,y,z,n,hex,spread,carry){tmpC.setHex(hex);for(let k=0;k<n;k++){const v=0.75+Math.random()*0.5;
   spawn(x+(Math.random()-0.5)*spread,y+Math.random()*spread*0.6,z+(Math.random()-0.5)*spread,(Math.random()-0.5)*7+P.vx*carry,1.5+Math.random()*5,(Math.random()-0.5)*7+P.vz*carry,tmpC.r*v,tmpC.g*v,tmpC.b*v)}}
 const flashes=[];
 function spawnFlash(x,y,z,size){
   let f=flashes.find(q=>q.life<=0);
   if(!f){if(flashes.length>=8)return;const m=new THREE.Mesh(new THREE.CircleGeometry(1,32).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide}));scene.add(m);f={m,life:0};flashes.push(f)}
-  f.m.material.color.setHex(cfg.blade);f.m.position.set(x,y,z);f.size=size;f.life=0.4;f.m.visible=true;
+  f.m.material.color.setHex(cfg.blade);f.m.position.set(x,y+hAt(x,z),z);f.size=size;f.life=0.4;f.m.visible=true;
 }
 function updateFlashes(dt){for(const f of flashes){if(f.life<=0)continue;f.life-=dt;const k=1-f.life/0.4;f.m.scale.setScalar(0.4+k*f.size);f.m.material.opacity=Math.max(0,0.95*(1-k));if(f.life<=0)f.m.visible=false}}
 const burnHot=new THREE.Color(1,0.62,0.12),burnChar=new THREE.Color(0.13,0.09,0.06);
@@ -702,7 +736,7 @@ function updateParticles(dt){
   for(let i=0;i<PN;i++){if(pLife[i]<=0)continue;pLife[i]-=dt;const j=i*3;
     pVel[j+1]-=pGrav[i]*dt;const drag=Math.exp(-0.8*dt);pVel[j]*=drag;pVel[j+2]*=drag;
     pPos[j]+=pVel[j]*dt;pPos[j+1]+=pVel[j+1]*dt;pPos[j+2]+=pVel[j+2]*dt;
-    if(pPos[j+1]<0.04){pPos[j+1]=0.04;pVel[j]*=0.4;pVel[j+2]*=0.4;pVel[j+1]=0}
+    if(pPos[j+1]<pFloor[i]+0.04){pPos[j+1]=pFloor[i]+0.04;pVel[j]*=0.4;pVel[j+2]*=0.4;pVel[j+1]=0}
     if(pLife[i]<=0)pPos[j+1]=-50}
   pGeo.attributes.position.needsUpdate=true;pGeo.attributes.color.needsUpdate=true;
 }
@@ -771,7 +805,7 @@ let shake=0,camH=0;
 function placePlayer(){
   const s=W.start,t=W.route[0];
   Object.assign(P,{x:s.x,z:s.z,y:HOVER,vx:0,vz:0,vy:0,h:(typeof s.h==='number'?s.h:Math.atan2(t.x-s.x,t.z-s.z)),boost:1,grounded:true,steerS:0,accS:0});
-  P.gy=W.heightAt?W.heightAt(P.x,P.z):0;P.y=P.gy+HOVER;P.q.setFromAxisAngle(new THREE.Vector3(0,1,0),P.h);
+  P.gy=hAt(P.x,P.z);P.y=P.gy+HOVER;P.q.setFromAxisAngle(new THREE.Vector3(0,1,0),P.h);
   Phys.placeBoard(P.x,P.z,P.h,curShape,P.gy);
   camH=P.h;camera.position.set(P.x-Math.sin(P.h)*7,P.y+3,P.z-Math.cos(P.h)*7);
   trails.forEach(t=>t.hist.length=0);
@@ -798,15 +832,15 @@ function cutObstacle(o){
   if(cfg.edge==='laser'){burst(P.x,0.5,P.z,22,0xffa040,0.6,0.5);for(let k=0;k<14;k++)spawn(P.x+(Math.random()-0.5)*1.5,0.5,P.z+(Math.random()-0.5)*1.5,(Math.random()-0.5),1+Math.random()*1.5,(Math.random()-0.5),1,0.45+Math.random()*0.35,0.08,-1.5);spawnFlash(P.x+P.vx*0.03,o.kind==='big'||o.kind==='small'?0.45:0.6,P.z+P.vz*0.03,o.kind==='big'?2.4:1.7);tone(2400,0.12,0.12,'sawtooth');tone(900,0.25,0.1,'square')}
   if(o.kind==='fence'){
     setFence(ref.i);W.fenceMesh.instanceMatrix.needsUpdate=true;Phys.removeObstacle(o);
-    Phys.spawnDebris(world,M.fence,ref.cx,(P.gy||0)+0.6,ref.cz,4,[0.12,0.9,Math.min(0.6,ref.len/3)],P.vx,P.vz);
+    Phys.spawnDebris(world,M.fence,ref.cx,ref.y+0.6,ref.cz,4,[0.12,0.9,Math.min(0.6,ref.len/3)],P.vx,P.vz);
     burst(ref.cx,0.6,ref.cz,30,0xece7dc,1,0.5);noise('bandpass',2400,0.8,0.4);shake=Math.min(0.6,shake+0.15);
   }else if(o.kind==='hedge'){
     W.hedgeM+=ref.len;setHedge(ref.i);W.hedgeMesh.instanceMatrix.needsUpdate=true;Phys.removeObstacle(o);
-    Phys.spawnDebris(world,M.hedge,ref.cx,(P.gy||0)+0.7,ref.cz,5,[0.45,0.4,0.45],P.vx,P.vz);
+    Phys.spawnDebris(world,M.hedge,ref.cx,ref.y+0.7,ref.cz,5,[0.45,0.4,0.45],P.vx,P.vz);
     burst(ref.cx,0.6,ref.cz,34,0x2e6a2a,1,0.45);noise('bandpass',1800,0.7,0.35);shake=Math.min(0.6,shake+0.12);
   }else if(o.kind==='bush'){
     setBush(ref.i);W.bushMesh.instanceMatrix.needsUpdate=true;Phys.removeObstacle(o);
-    Phys.spawnDebris(world,M.hedge,ref.x,(P.gy||0)+ref.r*0.6,ref.z,4,[0.4*ref.r,0.35*ref.r,0.4*ref.r],P.vx,P.vz);
+    Phys.spawnDebris(world,M.hedge,ref.x,ref.y+ref.r*0.6,ref.z,4,[0.4*ref.r,0.35*ref.r,0.4*ref.r],P.vx,P.vz);
     burst(ref.x,ref.r*0.6,ref.z,40,0x4a8a3a,ref.r,0.45);noise('bandpass',1500,0.7,0.35);shake=Math.min(0.6,shake+0.1);
   }else{
     setTree(ref.i);W.trunks.instanceMatrix.needsUpdate=true;W.crowns.instanceMatrix.needsUpdate=true;Phys.removeObstacle(o);
@@ -834,7 +868,7 @@ function checkCuts(dt){
 }
 // fallande träd: riktiga kroppar i Rapier
 function spawnFall(t){
-  const gy=W.heightAt?W.heightAt(t.x,t.z):0;
+  const gy=hAt(t.x,t.z);
   const g=new THREE.Group();g.position.set(t.x,gy+0.32,t.z);
   const tr=new THREE.Mesh(G.trunk,M.trunk);tr.scale.set(t.s,2.2*t.s-0.32,t.s);g.add(tr);
   const cm=new THREE.MeshLambertMaterial({color:t.c});const cr=new THREE.Mesh(G.crown,cm);
@@ -842,7 +876,7 @@ function spawnFall(t){
   const sp=Math.hypot(P.vx,P.vz)||1,dx=P.vx/sp,dz=P.vz/sp;
   world.add(g);
   Phys.spawnTree(g,t,dx,dz,sp,(pos,up)=>{
-    const L2=3.4*t.s;burst(pos.x+up.x*L2,pos.y+0.8,pos.z+up.z*L2,50,0x3f7f35,2*t.s,0);tone(48,0.5,0.45,'sine');noise('lowpass',500,0.4,0.5);
+    const L2=3.4*t.s;burst(pos.x+up.x*L2,0.8,pos.z+up.z*L2,50,0x3f7f35,2*t.s,0);tone(48,0.5,0.45,'sine');noise('lowpass',500,0.4,0.5);
     if(Math.hypot(P.x-pos.x,P.z-pos.z)<30)shake=Math.min(0.9,shake+0.35);
   });
 }
@@ -1064,6 +1098,17 @@ async function doImport(){
   try{const txt=await f.text();d=osmToWorld(parseOSM(txt),name)}catch(e){st.textContent='Filen gick inte att läsa. Använd filen map.osm från Exportera på openstreetmap.org.';$('iGo').disabled=false;return}
   const sts=worldStats(d);
   if(!sts.roads&&!sts.bld){st.textContent='Hittade inga vägar eller hus i filen. Zooma in och exportera igen.';$('iGo').disabled=false;return}
+  await addTerrain(d,st);
+  await saveImported(d,name,sts,st);
+  $('iGo').disabled=false;$('iFile').value='';$('iName').value='';
+}
+// höjddata under världen; misslyckas det blir marken platt
+async function addTerrain(d,st){
+  st.textContent='Hämtar höjddata…';
+  try{d.ter=await Places.fetchTerrain(d.lat0,d.lon0,d.b[0]-170,d.b[1]+170,d.b[2]-170,d.b[3]+170);d.v=2}
+  catch(e){toast('Höjddata saknas, marken blir platt',true)}
+}
+async function saveImported(d,name,sts,st){
   const id='w'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);worldCache.set(id,d);
   let shared=false;
   if(Net.mode==='shared'&&Net.assets&&Net.canWrite&&Net.me){
@@ -1075,11 +1120,38 @@ async function doImport(){
   selWorld='osm:'+id;store.set('hk-world',selWorld);
   st.textContent='Bygger världen…';await new Promise(r=>setTimeout(r,30));
   await prepareWorld(selWorld);
-  $('iGo').disabled=false;$('iFile').value='';$('iName').value='';
   showMenu();renderWorldPick();
   toast(name+': '+sts.bld+' hus, '+sts.roads+' vägar'+(shared?'':'. Bara på den här enheten'),true);
 }
-$('iGo').onclick=doImport;$('iCancel').onclick=()=>showMenu();
+$('iGo').onclick=doImport;
+// sök plats och hämta den direkt från OpenStreetMap
+async function findPlace(){
+  const q=($('iSearch').value||'').trim(),st=$('iStatus'),box=$('iHits');if(!q)return;
+  $('iFind').disabled=true;st.textContent='Söker…';box.textContent='';
+  try{const hits=await Places.searchPlace(q);
+    if(!hits.length)st.textContent='Hittade ingen plats med det namnet.';else st.textContent='Välj en plats:';
+    for(const h of hits){const b=mkE('button','',null);const t=document.createElement('b');t.textContent=h.short;b.append(t,document.createTextNode(h.name));b.onclick=()=>fetchPlace(h);box.append(b)}}
+  catch(e){st.textContent='Sökningen fungerade inte. Försök igen om en stund.'}
+  $('iFind').disabled=false;
+}
+let fetching=false;
+async function fetchPlace(h){
+  if(fetching)return;fetching=true;const st=$('iStatus'),box=$('iHits');
+  for(const b of box.querySelectorAll('button'))b.disabled=true;
+  try{
+    const half=+$('iSize').value||450,name=h.short.slice(0,40);
+    const{txt,bounds}=await Places.fetchOSM(h.lat,h.lon,half,m=>st.textContent=m);
+    st.textContent='Läser kartan…';await new Promise(r=>setTimeout(r,20));
+    const osm=parseOSM(txt);osm.bounds=bounds;
+    const d=osmToWorld(osm,name),sts=worldStats(d);
+    if(!sts.roads&&!sts.bld){st.textContent='Hittade inga vägar eller hus där. Välj en annan plats.';return}
+    await addTerrain(d,st);
+    await saveImported(d,name,sts,st);
+    box.textContent='';$('iSearch').value='';
+  }catch(e){st.textContent='Kartan kunde inte hämtas: '+(e&&e.message||e)}
+  finally{fetching=false;for(const b of box.querySelectorAll('button'))b.disabled=false}
+}
+$('iFind').onclick=findPlace;$('iSearch').addEventListener('keydown',e=>{if(e.key==='Enter')findPlace()});$('iCancel').onclick=()=>showMenu();
 function openTracks(){clearRec();state='menu';showOnly(tracksUI);hud.classList.add('hidden');status.classList.add('hidden');touchUI.classList.add('hidden');recBar.classList.add('hidden');
   $('recHint').textContent='Nya banor spelas in i ”'+worldName(currentKey())+'”. Byt värld i menyn.';renderTracks();netChanged()}
 function renderTracks(){
@@ -1136,7 +1208,7 @@ async function startRecording(){
   state='rec';refreshRings();updRec();toast('Kör banan och sätt ut ringar längs vägen',true);
 }
 function updRec(){if(rec)$('recInfo').textContent=rec.rings.length+(rec.rings.length===1?' ring, ':' ringar, ')+(rec.splits.length+1)+' segment'}
-function ringMesh(p,prev,mat){const m=new THREE.Mesh(G.ring,mat);m.position.set(p.x,3.2,p.z);m.rotation.y=Math.atan2(p.x-prev.x,p.z-prev.z);world.add(m);return m}
+function ringMesh(p,prev,mat){const m=new THREE.Mesh(G.ring,mat);m.position.set(p.x,hAt(p.x,p.z)+3.2,p.z);m.rotation.y=Math.atan2(p.x-prev.x,p.z-prev.z);world.add(m);return m}
 function recRing(){
   if(!rec||state!=='rec')return;if(rec.rings.length>=60){toast('Max 60 ringar');return}
   const p={x:+P.x.toFixed(2),z:+P.z.toFixed(2)},prev=rec.rings.length?rec.rings[rec.rings.length-1]:rec.start;
