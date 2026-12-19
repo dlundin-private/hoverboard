@@ -1200,25 +1200,51 @@ function cutObstacle(o){
 // crashes into solid things make you fall. The rider tumbles off with the momentum, the board
 // slides on, and after a couple of seconds you are put back on the last safe spot.
 let bail=null;
-const _bq=new THREE.Quaternion(),_be=new THREE.Euler();
+// The rider becomes a ragdoll: Rapier bodies for pelvis, belly, chest, head, upper and lower arms and legs,
+// joined with ball joints and limited hinges (elbows, knees). Each frame the bones copy the bodies.
+const _gM=new THREE.Matrix4(),_gM2=new THREE.Matrix4(),_gV=new THREE.Vector3(),_gQ=new THREE.Quaternion(),_gS=new THREE.Vector3(1,1,1);
+function ragLinks(){const b=RIDER.bones;return[
+  // key, bone, parent key, capsule length, radius, centre offset along the bone's y, mass
+  ['pelvis',b.hips,null,0.3,0.13,0,11],['belly',b.spine,'pelvis',0.26,0.12,0.12,9],['chest',b.chest,'belly',0.34,0.14,0.14,12],['head',b.neck,'chest',0.36,0.17,0.14,5],
+  ['uarmL',b.armL.sh,'chest',0.3,0.055,-0.15,2.2],['farmL',b.armL.el,'uarmL',0.34,0.05,-0.16,1.6],['uarmR',b.armR.sh,'chest',0.3,0.055,-0.15,2.2],['farmR',b.armR.el,'uarmR',0.34,0.05,-0.16,1.6],
+  ['thighL',b.legL.th,'pelvis',0.45,0.075,-0.225,7],['shinL',b.legL.kn,'thighL',0.5,0.065,-0.24,4],['thighR',b.legR.th,'pelvis',0.45,0.075,-0.225,7],['shinR',b.legR.kn,'thighR',0.5,0.065,-0.24,4]]}
 function startBail(){
   if(bail||!(state==='race'||state==='free'||state==='rec'))return;
-  board.updateMatrixWorld(true);scene.attach(RIDER.root);
-  bail={t:0,pos:RIDER.root.position.clone(),vel:new THREE.Vector3(P.vx*0.85,Math.max(2.5,(P.vy||0)+3),P.vz*0.85),
-    spin:new THREE.Vector3((Math.random()-0.5)*9,(Math.random()-0.5)*6,(Math.random()-0.5)*9)};
+  board.updateMatrixWorld(true);
+  const links=ragLinks(),parts=[],joints=[];
+  for(const[key,bone,par,len,r,off,mass]of links){bone.getWorldPosition(_gV);bone.getWorldQuaternion(_gQ);
+    parts.push({key,p:{x:_gV.x,y:_gV.y,z:_gV.z},q:{x:_gQ.x,y:_gQ.y,z:_gQ.z,w:_gQ.w},len,r,off,mass});
+    if(par){const p=bone.position,j={a:par,b:key,anchorA:{x:p.x,y:p.y,z:p.z},anchorB:{x:0,y:0,z:0}};
+      if(key.startsWith('farm'))j.hinge={axis:{x:1,y:0,z:0},min:-2.5,max:0.05};
+      if(key.startsWith('shin'))j.hinge={axis:{x:1,y:0,z:0},min:-0.05,max:2.6};
+      joints.push(j)}}
+  // fly off with the board's momentum, a little up, tumbling
+  const vel={x:P.vx*0.9,y:Math.max(1.5,(P.vy||0)+2.2),z:P.vz*0.9},spin={x:(Math.random()-0.5)*6,y:(Math.random()-0.5)*4,z:(Math.random()-0.5)*6};
+  Phys.spawnRagdoll(parts,joints,vel,spin);
+  scene.attach(RIDER.root);RIDER.root.position.set(0,0,0);RIDER.root.quaternion.identity();
+  bail={t:0,links,pos:new THREE.Vector3(parts[0].p.x,parts[0].p.y,parts[0].p.z),lastHit:0};
   airT=null;kickT=-1;P.boost=Math.max(0,P.boost-0.3);
   shake=Math.min(0.9,shake+0.6);tone(90,0.35,0.4,'sine');noise('lowpass',600,0.6,0.5);toast('Krasch!',true);
 }
 function updateBail(dt){
-  const b=bail;b.t+=dt;const R=RIDER.root;
-  b.vel.y-=9.81*dt;b.pos.addScaledVector(b.vel,dt);
-  const gy=hAt(b.pos.x,b.pos.z)+0.25;
-  if(b.pos.y<gy){b.pos.y=gy;if(b.vel.y<0)b.vel.y*=-0.3;b.vel.x*=0.55;b.vel.z*=0.55;b.spin.multiplyScalar(0.55);if(Math.abs(b.vel.y)>1.5)bump(Math.abs(b.vel.y)*1.5)}
-  R.position.copy(b.pos);_bq.setFromEuler(_be.set(b.spin.x*dt,b.spin.y*dt,b.spin.z*dt));R.quaternion.multiply(_bq);
-  if(b.t>2.3)endBail();
+  const b=bail;b.t+=dt;const pose=Phys.ragdollPose();if(!pose){endBail();return}
+  // world matrix of each part, then each bone's local transform relative to its parent part
+  const W2={};for(const[key,bone,par]of b.links){const q=pose[key];_gV.set(q.p.x,q.p.y,q.p.z);_gQ.set(q.q.x,q.q.y,q.q.z,q.q.w);
+    const m=new THREE.Matrix4().compose(_gV,_gQ,_gS);W2[key]=m;
+    if(!par){bone.position.copy(_gV);bone.quaternion.copy(_gQ);continue}
+    _gM.copy(W2[par]).invert().multiply(m);_gM.decompose(bone.position,bone.quaternion,_gV.set(1,1,1))}
+  const pp=pose.pelvis.p;b.pos.set(pp.x,pp.y,pp.z);
+  // thuds when the body hits the ground hard
+  const spd=Phys.ragdollSpeed();if(b.prevSp!==undefined&&b.prevSp-spd>3.5&&b.t-b.lastHit>0.25){b.lastHit=b.t;bump((b.prevSp-spd)*1.2)}b.prevSp=spd;
+  if(b.t>4||(b.t>2.2&&spd<0.6))endBail();
 }
 function endBail(){
-  rider.attach(RIDER.root);RIDER.root.position.set(0,0,0);RIDER.root.quaternion.setFromAxisAngle(new THREE.Vector3(0,1,0),-Math.PI/2);
+  Phys.removeRagdoll();
+  rider.add(RIDER.root);RIDER.root.position.set(0,0,0);RIDER.root.quaternion.setFromAxisAngle(new THREE.Vector3(0,1,0),-Math.PI/2);
+  const B2=RIDER.bones;B2.spine.position.set(0,0.08,0);B2.chest.position.set(0,0.24,0);B2.neck.position.set(0,0.32,0);
+  for(const[side,a2]of[[1,B2.armL],[-1,B2.armR]]){a2.sh.position.set(side*0.26,0.24,0);a2.el.position.set(0,-0.3,0)}
+  for(const[side,l]of[[1,B2.legL],[-1,B2.legR]]){l.th.position.set(side*0.11,-0.06,0);l.kn.position.set(0,-0.45,0)}
+  for(const k of['spine','chest','neck'])B2[k].quaternion.identity();
   const sp=safePos||{x:P.x,z:P.z,h:P.h};Phys.placeBoard(sp.x,sp.z,sp.h,curShape,hAt(sp.x,sp.z));camH=sp.h;bail=null;
 }
 
@@ -1933,7 +1959,7 @@ function frame(t){
   if(dt>0){const k=Math.min(1,10*dt);accW.x+=((P.vx-lastV.vx)/dt-accW.x)*k;accW.y+=((P.vy-lastV.vy)/dt-accW.y)*k;accW.z+=((P.vz-lastV.vz)/dt-accW.z)*k;lastV.vx=P.vx;lastV.vy=P.vy;lastV.vz=P.vz}
   _ua.set(clamp(accW.x,-25,25),clamp(accW.y,-25,25)+9.81,clamp(accW.z,-25,25)).applyQuaternion(_balQ.copy(P.q).invert());
   const balPitch=P.grounded?clamp(_ua.z/Math.max(2,_ua.y),-0.8,0.8):0;
-  const rs=RIDER.update({pitch:balPitch,sp,thr:P.thr||0,brake:!!P.brake,lean:leanS,yaw:latA,vy:P.vy||0,air:!P.grounded,landed:P.landed||0,kick:kickT,hw:curShape.hw,groundY:-(P.y-P.gy)+0.02,dt});
+  const rs=bail?{hand:board.position,reach:0}:RIDER.update({pitch:balPitch,sp,thr:P.thr||0,brake:!!P.brake,lean:leanS,yaw:latA,vy:P.vy||0,air:!P.grounded,landed:P.landed||0,kick:kickT,hw:curShape.hw,groundY:-(P.y-P.gy)+0.02,dt});
   // deep turn at speed: the inner hand brushes through tall grass
   if(playing&&rs.reach>0.5&&sp>7&&P.grounded&&W.n)handBrush(rs.hand,dt);
   cutFlash*=Math.exp(-5*dt);

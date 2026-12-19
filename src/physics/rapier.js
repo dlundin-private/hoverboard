@@ -59,7 +59,7 @@ export function buildPhysics(W, terrain) {
   for (const t of S.trees) t.g.parent && t.g.parent.remove(t.g);
   S.debris = []; S.trees = []; S.cutMap = new Map();
   const world = new RAPIER.World({ x: 0, y: -GRAVITY, z: 0 });
-  S.world = world;
+  S.world = world; rag = null;
 
   // ground
   if (terrain) {
@@ -444,4 +444,62 @@ export function clearLoose() {
   for (const d of [...S.debris]) killDebris(d);
   for (const f of S.trees) { if (f.body && S.world) S.world.removeRigidBody(f.body); f.g.parent && f.g.parent.remove(f.g); }
   S.trees = [];
+}
+
+// ---------- ragdoll (the rider when bailing)
+// Parts are capsules on dynamic bodies, joined with Rapier impulse joints: ball joints for the spine,
+// neck, shoulders and hips, hinges with limits for elbows and knees. They collide with the world
+// (ground, houses, trees, the board's obstacles) but not with each other or the board.
+const G_RAG = 0x0008;
+const GROUP_RAG = grp(G_RAG, G_WORLD);
+let rag = null;
+
+/**
+ * parts: [{key, p:{x,y,z}, q:{x,y,z,w}, len, r, off, mass}] - body frame = bone frame; the capsule runs
+ *        along the bone's local y, centred at y = off.
+ * joints: [{a, b, anchorA, anchorB, hinge?: {axis:{x,y,z}, min, max}}] (anchors in each body's frame)
+ * vel: initial linear velocity, spin: initial angular velocity of the torso.
+ */
+export function spawnRagdoll(parts, joints, vel, spin) {
+  removeRagdoll();
+  const world = S.world; if (!world) return;
+  const bodies = {};
+  for (const pt of parts) {
+    const bd = RAPIER.RigidBodyDesc.dynamic().setTranslation(pt.p.x, pt.p.y, pt.p.z).setRotation(pt.q)
+      .setLinvel(vel.x, vel.y, vel.z).setLinearDamping(0.05).setAngularDamping(1.2).setCcdEnabled(true).setCanSleep(true);
+    if (pt.key === 'pelvis' || pt.key === 'chest') bd.setAngvel(spin);
+    const body = world.createRigidBody(bd);
+    const half = Math.max(0.01, pt.len / 2 - pt.r);
+    world.createCollider(RAPIER.ColliderDesc.capsule(half, pt.r).setTranslation(0, pt.off, 0).setMass(pt.mass)
+      .setFriction(0.8).setRestitution(0.15).setCollisionGroups(GROUP_RAG), body);
+    bodies[pt.key] = body;
+  }
+  for (const j of joints) {
+    const A = bodies[j.a], B = bodies[j.b]; if (!A || !B) continue;
+    let data;
+    if (j.hinge) {
+      data = RAPIER.JointData.revolute(j.anchorA, j.anchorB, j.hinge.axis);
+      data.limitsEnabled = true; data.limits = [j.hinge.min, j.hinge.max];
+    } else data = RAPIER.JointData.spherical(j.anchorA, j.anchorB);
+    world.createImpulseJoint(data, A, B, true);
+  }
+  rag = bodies;
+}
+/** Current pose of each part: {key: {p, q}}, or null. */
+export function ragdollPose() {
+  if (!rag) return null;
+  const out = {};
+  for (const k in rag) { const t = rag[k].translation(), r = rag[k].rotation(); out[k] = { p: t, q: r }; }
+  return out;
+}
+/** Largest speed of any part (to end the bail once the rider has come to rest). */
+export function ragdollSpeed() {
+  if (!rag) return 0; let m = 0;
+  for (const k in rag) { const v = rag[k].linvel(); m = Math.max(m, Math.hypot(v.x, v.y, v.z)); }
+  return m;
+}
+export function removeRagdoll() {
+  if (!rag || !S.world) { rag = null; return; }
+  for (const k in rag) S.world.removeRigidBody(rag[k]);
+  rag = null;
 }

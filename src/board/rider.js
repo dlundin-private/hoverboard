@@ -173,5 +173,5 @@ export function createRider(mats) {
     return { hand: _w, reach: Math.max(toe, heel) };
   }
 
-  return { root, update, get shift() { return S.shift; } };
+  return { root, update, bones: { hips, spine, chest, neck, armL, armR, legL, legR }, get shift() { return S.shift; } };
 }
