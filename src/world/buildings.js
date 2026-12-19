@@ -3,6 +3,7 @@
 // Windows are drawn in the shader (facadeMaterial) from the attributes aBase/aTop/aKind,
 // so no image textures are needed.
 import * as THREE from 'three';
+import { tex } from './textures.js';
 
 const PITCH = Math.tan((32 * Math.PI) / 180);
 const OVER = 0.4; // eaves
@@ -12,12 +13,12 @@ const OVER = 0.4; // eaves
  * opts: {hAt(x,z), roadNear(x,z) -> [x,z] | null, rnd}
  */
 export function buildHouses(houses, opts) {
-  const pos = [], nor = [], col = [], aB = [], aT = [], aK = [];
+  const pos = [], nor = [], col = [], aB = [], aT = [], aK = [], aS = [];
   const c = new THREE.Color(), n = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
-  let base = 0, top = 0, kind = 0;
+  let base = 0, top = 0, kind = 0, surf = 0;   // surf: 0 wooden panelling, 1 brick, 2 render
   const tri = (a, b, d, cc) => {
     e1.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]); e2.set(d[0] - a[0], d[1] - a[1], d[2] - a[2]); n.crossVectors(e1, e2).normalize();
-    for (const v of [a, b, d]) { pos.push(v[0], v[1], v[2]); nor.push(n.x, n.y, n.z); col.push(cc.r, cc.g, cc.b); aB.push(base); aT.push(top); aK.push(kind); }
+    for (const v of [a, b, d]) { pos.push(v[0], v[1], v[2]); nor.push(n.x, n.y, n.z); col.push(cc.r, cc.g, cc.b); aB.push(base); aT.push(top); aK.push(kind); aS.push(surf); }
   };
   const quad = (a, b, d, e, cc) => { tri(a, b, d, cc); tri(a, d, e, cc); };
   const rnd = opts.rnd;
@@ -29,6 +30,7 @@ export function buildHouses(houses, opts) {
     if (s < 0) { const q = []; for (let i = m - 1; i >= 0; i--) q.push(p[i * 2], p[i * 2 + 1]); p = q; }
     base = H.base; const wallTop = H.base + H.wallH; top = wallTop;
     const wallC = new THREE.Color(H.wall), roofC = new THREE.Color(H.roof);
+    surf = H.wall === 0x9c4a32 ? 1 : H.gable ? 0 : 2;
 
     // the house's orientation and bounding rectangle
     let best = 0, ang = 0, gx = 0, gz = 0;
@@ -134,6 +136,7 @@ export function buildHouses(houses, opts) {
   g.setAttribute('aBase', new THREE.Float32BufferAttribute(aB, 1));
   g.setAttribute('aTop', new THREE.Float32BufferAttribute(aT, 1));
   g.setAttribute('aKind', new THREE.Float32BufferAttribute(aK, 1));
+  g.setAttribute('aSurf', new THREE.Float32BufferAttribute(aS, 1));
   g.computeBoundingSphere();
   return g;
 }
@@ -142,13 +145,20 @@ export function buildHouses(houses, opts) {
 export function facadeMaterial() {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, { tPanel: { value: tex('panel') }, tBrick: { value: tex('brick') }, tRender: { value: tex('render') }, tRoof: { value: tex('rooftile') }, tFlat: { value: tex('roofflat') } });
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aBase;attribute float aTop;attribute float aKind;varying float vB;varying float vT;varying float vK;varying vec3 vFW;varying vec3 vFN;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvB=aBase;vT=aTop;vK=aKind;vFW=(modelMatrix*vec4(transformed,1.0)).xyz;vFN=normalize(mat3(modelMatrix)*objectNormal);');
+      .replace('#include <common>', '#include <common>\nattribute float aBase;attribute float aTop;attribute float aKind;attribute float aSurf;varying float vB;varying float vT;varying float vK;varying float vS;varying vec3 vFW;varying vec3 vFN;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvB=aBase;vT=aTop;vK=aKind;vS=aSurf;vFW=(modelMatrix*vec4(transformed,1.0)).xyz;vFN=normalize(mat3(modelMatrix)*objectNormal);');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vB;varying float vT;varying float vK;varying vec3 vFW;varying vec3 vFN;')
+      .replace('#include <common>', '#include <common>\nvarying float vB;varying float vT;varying float vK;varying float vS;varying vec3 vFW;varying vec3 vFN;uniform sampler2D tPanel;uniform sampler2D tBrick;uniform sampler2D tRender;uniform sampler2D tRoof;uniform sampler2D tFlat;')
       .replace('#include <color_fragment>', `#include <color_fragment>
 {
+  // surface texture: panelling, brick or render on walls, tiles or tar paper on roofs
+  {vec3 n=normalize(vFN);vec2 tg=normalize(vec2(-n.z,n.x)+vec2(1e-5));vec2 uw=vec2(dot(vFW.xz,tg),vFW.y);vec4 tx=vec4(0.5,0.0,0.0,1.0);
+   if(vK<0.5){if(vS<0.5)tx=texture2D(tPanel,uw*0.5);else if(vS<1.5)tx=texture2D(tBrick,uw*0.5);else tx=texture2D(tRender,uw*0.33);}
+   else if(vK<1.5){if(n.y>0.9)tx=texture2D(tFlat,vFW.xz*0.33);else tx=texture2D(tRoof,vec2(dot(vFW.xz,tg),vFW.y*1.2)*0.5);}
+   else if(n.y<0.5&&vFW.y>vT)tx=texture2D(tBrick,uw*0.6);
+   diffuseColor.rgb*=tx.r*2.0;diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.6,0.58,0.54),tx.g);}
   if(vK<0.5 && abs(vFN.y)<0.35){
     float h=vFW.y-vB-0.3;
     // flat roofs: darker parapet band at the top
@@ -171,6 +181,6 @@ export function facadeMaterial() {
   }
 }`);
   };
-  mat.customProgramCacheKey = () => 'hk-facade';
+  mat.customProgramCacheKey = () => 'hk-facade-tex';
   return mat;
 }

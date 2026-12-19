@@ -5,6 +5,7 @@ import * as Backend from './net/backend.js';
 import { fillGardens } from './world/gardens.js';
 import { buildHouses, facadeMaterial } from './world/buildings.js';
 import { buildLabels, numberHouses } from './world/labels.js';
+import { tex as surface } from './world/textures.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createRider } from './board/rider.js';
 import { GrassField, CELL as GCELL, MAX_H as GMAX } from './world/grassfield.js';
@@ -119,21 +120,38 @@ const PATTERNS_GLSL={
   lawn:'float s=smoothstep(-0.2,0.2,sin(vHkW.x*1.43));f=1.0+(s-0.5)*0.13*fade+0.035*sin(vHkW.x*0.19+sin(vHkW.z*0.13)*1.6)*sin(vHkW.z*0.21);',
   grass:'f=1.0+0.07*sin(vHkW.x*0.19+sin(vHkW.z*0.15)*1.7)*sin(vHkW.z*0.23+sin(vHkW.x*0.11)*1.3)+0.035*fade*sin(vHkW.x*0.9+vHkW.z*0.3)*sin(vHkW.z*0.8-vHkW.x*0.2);',
   road:'f=1.0+0.04*sin(vHkW.x*0.13+sin(vHkW.z*0.07)*2.0)*sin(vHkW.z*0.17+vHkW.x*0.05);',
+  none:'',
   stone:'float row=floor(vHkW.y/0.3);float a=(vHkW.x+vHkW.z)/0.6+row*0.5;float qx=abs(fract(a)-0.5)*0.6,qy=abs(fract(vHkW.y/0.3)-0.5)*0.3;float mm=min(0.3-qx,0.15-qy);float rn=fract(sin(dot(vec2(floor(a),row),vec2(12.9898,78.233)))*43758.5453);f=mix(0.55,1.0,smoothstep(0.0,0.02,mm))*(0.86+0.18*rn);',
   walk:'vec2 q=abs(fract(vHkW.xz/1.6)-0.5);float j=1.0-smoothstep(0.455,0.49,max(q.x,q.y));f=1.0-0.09*(1.0-j)*fade;',
 };
-function patterned(mat,kind){
+// Shader patterns plus a surface texture mapped in world space. t = {name, scale (metres per tile),
+// proj: 'top' (ground, roads) or 'tri' (three-way projection for objects without useful UVs),
+// over: overlay colour for the texture's mask channel (mortar, joints), amount: detail strength}.
+function patterned(mat,kind,t){
+  const tri=t&&t.proj==='tri';
   mat.onBeforeCompile=sh=>{
-    sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vHkW;varying float vHkD;')
-      .replace('#include <project_vertex>','#include <project_vertex>\nvec4 hkW=vec4(transformed,1.0);\n#ifdef USE_INSTANCING\nhkW=instanceMatrix*hkW;\n#endif\nhkW=modelMatrix*hkW;vHkW=hkW.xyz;vHkD=-mvPosition.z;');
-    sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vHkW;varying float vHkD;')
-      .replace('#include <color_fragment>','#include <color_fragment>\n{float fade=clamp(1.0-vHkD/70.0,0.0,1.0);float f=1.0;'+PATTERNS_GLSL[kind]+'diffuseColor.rgb*=f;}'+(kind==='grass'||kind==='lawn'?GROUND_TINT:''));
+    sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vHkW;varying float vHkD;varying vec3 vHkN;')
+      .replace('#include <project_vertex>','#include <project_vertex>\nvec4 hkW=vec4(transformed,1.0);vec3 hkN=objectNormal;\n#ifdef USE_INSTANCING\nhkW=instanceMatrix*hkW;hkN=mat3(instanceMatrix)*hkN;\n#endif\nhkW=modelMatrix*hkW;vHkW=hkW.xyz;vHkD=-mvPosition.z;vHkN=normalize(mat3(modelMatrix)*hkN);');
+    let frag='#include <color_fragment>\n{float fade=clamp(1.0-vHkD/70.0,0.0,1.0);float f=1.0;'+PATTERNS_GLSL[kind]+'diffuseColor.rgb*=f;}'+(kind==='grass'||kind==='lawn'?GROUND_TINT:'');
+    if(t){
+      Object.assign(sh.uniforms,{tHk:{value:surface(t.name)},uHkS:{value:1/t.scale},uHkOv:{value:new THREE.Color(t.over??0x9a958c)},uHkA:{value:t.amount??1}});
+      frag+=tri?'{vec3 bw=pow(abs(normalize(vHkN)),vec3(4.0));bw/=bw.x+bw.y+bw.z+1e-4;vec4 tx=texture2D(tHk,vHkW.zy*uHkS)*bw.x+texture2D(tHk,vHkW.xz*uHkS)*bw.y+texture2D(tHk,vHkW.xy*uHkS)*bw.z;'
+        :'{vec4 tx=texture2D(tHk,vHkW.xz*uHkS);';
+      frag+='diffuseColor.rgb*=mix(1.0,tx.r*2.0,uHkA);diffuseColor.rgb=mix(diffuseColor.rgb,uHkOv,tx.g);}';
+    }
+    sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vHkW;varying float vHkD;varying vec3 vHkN;'+(t?'uniform sampler2D tHk;uniform float uHkS;uniform vec3 uHkOv;uniform float uHkA;':''))
+      .replace('#include <color_fragment>',frag);
     if(kind==='grass'||kind==='lawn'){Object.assign(sh.uniforms,GROUND_U);sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nuniform sampler2D uGMask;uniform vec4 uGMaskB;')}
   };
-  mat.customProgramCacheKey=()=>'hk-'+kind;mat.needsUpdate=true;
+  mat.customProgramCacheKey=()=>'hk-'+kind+(t?'-'+t.name+(tri?'t':'p'):'');mat.needsUpdate=true;
 }
-patterned(M.ground,'grass');patterned(M.meadow,'grass');patterned(M.forest,'grass');patterned(M.lawn,'lawn');
-patterned(M.wall,'stone');patterned(M.road,'road');patterned(M.walk,'walk');patterned(M.path,'walk');
+const GROUND_T={name:'ground',scale:3.5,amount:0.9};
+patterned(M.ground,'grass',GROUND_T);patterned(M.meadow,'grass',GROUND_T);patterned(M.forest,'grass',GROUND_T);patterned(M.lawn,'lawn',GROUND_T);
+patterned(M.wall,'stone',{name:'concrete',scale:1.5,proj:'tri',amount:0.7});patterned(M.road,'road',{name:'asphalt',scale:4});
+patterned(M.walk,'none',{name:'pavers',scale:2,over:0x6e6a63});patterned(M.path,'none',{name:'gravel',scale:1.6});
+patterned(M.hedge,'none',{name:'leaves',scale:0.9,proj:'tri'});patterned(M.leaf,'none',{name:'leaves',scale:1.3,proj:'tri'});
+patterned(M.trunk,'none',{name:'bark',scale:0.7,proj:'tri'});patterned(M.fence,'none',{name:'wood',scale:1.2,proj:'tri',amount:0.6});
+patterned(M.soil,'none',{name:'soil',scale:1.5});patterned(M.wallCap,'none',{name:'concrete',scale:1.2,proj:'tri'});
 const LEAF=[0x3f7f35,0x356f2f,0x4f8c3a,0x5a8f2e];
 const WALL_COLS=[0x8e2b1f,0x8e2b1f,0xe2c36b,0xefebe2,0xefebe2,0xa8c2d6,0xb3ada4,0xd9cdb4,0x9c4a32],ROOF_COLS=[0x3b3e44,0x2d2f33,0x8a3526,0x5a3d30,0x4a4644],DOOR_COLS=[0x5a3a2a,0xe8e4dc,0x2e3f52,0x3d5a3a];
 const FACADE=facadeMaterial();
@@ -287,7 +305,7 @@ function finishWorld(B,route,start,extra){
 }
 
 // ---------- playground: grass and ramps
-const rampMat=new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide});patterned(rampMat,'walk');
+const rampMat=new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide});patterned(rampMat,'none',{name:'concrete',scale:2.5,proj:'tri'});
 // ramp from a profile [[x,y],...] along the travel direction ang, width W, centered at (cx,cz)
 function addRamp(B,cx,cz,ang,prof,W){
   const L=prof[prof.length-1][0],dx=Math.sin(ang),dz=Math.cos(ang),rx=dz,rz=-dx;
@@ -518,7 +536,7 @@ function osmToWorld(osm,name){
 const AREA_COL={grass:0x88a846,park:0x88a846,scrub:0x88a846,wood:0x4f7d36,water:0x4f8fbf,pitch:0x62a445,paved:0xbab4a8,flower:0x5a3c27};
 let terMat=null;
 function terrainMesh(areas,minX,maxX,minZ,maxZ){
-  if(!terMat){terMat=new THREE.MeshLambertMaterial({color:0xffffff,vertexColors:true});patterned(terMat,'grass')}
+  if(!terMat){terMat=new THREE.MeshLambertMaterial({color:0xffffff,vertexColors:true});patterned(terMat,'grass',GROUND_T)}
   const st=TER.s/2,x0=Math.max(TER.minX,minX-160),x1=Math.min(TER.maxX,maxX+160),z0=Math.max(TER.minZ,minZ-160),z1=Math.min(TER.maxZ,maxZ+160);
   const nx=Math.floor((x1-x0)/st)+1,nz=Math.floor((z1-z0)/st)+1;
   const pos=new Float32Array(nx*nz*3),col=new Float32Array(nx*nz*3),c=new THREE.Color(0x5c973c);
