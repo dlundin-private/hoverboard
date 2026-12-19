@@ -1,5 +1,13 @@
 {
-  "note": "Limits per build (tests/perf.spec.ts). Counts are per frame; times in ms. See docs/rules.md, Performance.",
-  "default": { "buildMs": 1e9, "colliders": 1e9, "shadowCasters": 1e9, "views.ground.tris": 1e12, "views.ground.calls": 1e9, "views.over.tris": 1e12, "physicsSim.msAvg": 1e9, "physicsSim.msP95": 1e9 },
-  "places": { "berguvsgatan": {}, "klappen": {}, "gamla-stan": {} }
+  "note": "Limits every build is tested against (npm run test:perf, also in CI before publishing). Counts per frame from fixed views are exact, so they get about 10 % headroom; times depend on the machine (CI renders in software) and get about 3x. Lower a limit when an optimisation lands; raise one only on purpose, with the reason in the commit. See docs/rules.md, Performance.",
+  "default": {
+    "buildBlockMs": 650,
+    "physicsSim.msAvg": 6,
+    "physicsSim.msP95": 12
+  },
+  "places": {
+    "berguvsgatan": { "views.ground.tris": 2230000, "views.ground.calls": 135, "views.over.tris": 2210000, "shadowCasters": 7000, "colliders": 19700, "physicsSim.msAvg": 10.5, "physicsSim.msP95": 19 },
+    "klappen":      { "views.ground.tris": 2020000, "views.ground.calls": 110, "views.over.tris": 2050000, "shadowCasters": 1300, "colliders": 17200 },
+    "gamla-stan":   { "views.ground.tris": 1680000, "views.ground.calls": 100, "views.over.tris": 1670000, "shadowCasters": 2400, "colliders": 3300 }
+  }
 }

@@ -648,7 +648,19 @@ function terrainMesh(areas,minX,maxX,minZ,maxZ){
   const idx=new Uint32Array((nx-1)*(nz-1)*6);let q=0;
   for(let j=0;j<nz-1;j++)for(let i=0;i<nx-1;i++){const a=j*nx+i,b=a+1,cI=a+nx,dI=cI+1;idx[q++]=a;idx[q++]=cI;idx[q++]=b;idx[q++]=b;idx[q++]=cI;idx[q++]=dI}
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setAttribute('color',new THREE.BufferAttribute(col,3));g.setIndex(new THREE.BufferAttribute(idx,1));g.computeVertexNormals();g._own=true;
-  const tm=new THREE.Mesh(g,terMat);tm.receiveShadow=true;return tm;
+  // Split into 8×8 tiles sharing the vertex data, each with its own bounds, so tiles outside the
+  // camera's view (behind and beside it) are skipped. How far you can see ahead does not change.
+  const grp=new THREE.Group(),T=8,ti=Math.ceil((nx-1)/T),tj=Math.ceil((nz-1)/T),P2=g.attributes.position,N2=g.attributes.normal;
+  for(let bj=0;bj<T;bj++)for(let bi=0;bi<T;bi++){
+    const i0=bi*ti,i1=Math.min(nx-1,(bi+1)*ti),j0=bj*tj,j1=Math.min(nz-1,(bj+1)*tj);if(i0>=i1||j0>=j1)continue;
+    const ix=new Uint32Array((i1-i0)*(j1-j0)*6);let n=0,ylo=1e9,yhi=-1e9;
+    for(let j=j0;j<j1;j++)for(let i=i0;i<i1;i++){const a=j*nx+i,b=a+1,cI=a+nx,dI=cI+1;ix[n++]=a;ix[n++]=cI;ix[n++]=b;ix[n++]=b;ix[n++]=cI;ix[n++]=dI}
+    for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){const y=pos[(j*nx+i)*3+1];if(y<ylo)ylo=y;if(y>yhi)yhi=y}
+    const tg=new THREE.BufferGeometry();tg.setAttribute('position',P2);tg.setAttribute('normal',N2);tg.setAttribute('color',g.attributes.color);tg.setIndex(new THREE.BufferAttribute(ix,1));tg._own=true;
+    const cx=x0+(i0+i1)/2*st,cz=z0+(j0+j1)/2*st,hx=(i1-i0)*st/2,hz=(j1-j0)*st/2,hy=(yhi-ylo)/2;
+    tg.boundingSphere=new THREE.Sphere(new THREE.Vector3(cx,(ylo+yhi)/2,cz),Math.hypot(hx,hy,hz));
+    const tm=new THREE.Mesh(tg,terMat);tm.receiveShadow=true;grp.add(tm)}
+  return grp;
 }
 function worldStats(d){return{roads:d.roads.length,bld:d.bld.length,hedge:d.hedge.length,fence:d.fence.length,trees:d.trees.length/2,areas:d.areas.length}}
 // Sutherland-Hodgman: clip a flat polygon [x,z,x,z...] to a rectangle (lakes and forests can reach many km away)

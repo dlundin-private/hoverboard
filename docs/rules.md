@@ -105,3 +105,13 @@ Segment `k` ends at ring `splits[k]` (the last segment at the last ring) and sta
 - The rider balances by physics: the feet push with m(a - g), so the centre of mass leans along that line. The board's real acceleration plus gravity, in the board's frame, sets how far the hips and upper body move toward the nose or tail; the controls add a little anticipation. Arms spread when the weight or the lean changes fast.
 - Hover rays look through hedges, bushes and fences the board can cut at its current speed, so the board sinks into them and slices them instead of floating on top.
 - Bails use a Rapier ragdoll: 12 capsule bodies (pelvis, belly, chest, head, upper and lower arms and legs) joined with ball joints and limited hinges for elbows and knees. It flies off with the board's momentum, collides with the world but not with itself or the board, and the bones copy the bodies every frame. The bail ends once the body has come to rest (at least 2.2 s, at most 4 s).
+
+## Performance
+- Every build is tested against `perf-budget.json` (`npm run test:perf`, Playwright; CI runs it before publishing and stops on a breach). The test builds three saved places (`tests/fixtures`: Berguvsgatan, Kläppen, Gamla stan) with fixed settings, counts draw calls and triangles from two fixed views, counts shadow casters and colliders, times 480 fixed physics steps on autopilot, and records the longest main-thread block while building. `tests/perf-baseline.json` is the state before optimising (2026-12-19).
+- Counts are exact and get about 10 % headroom; times depend on the machine (CI renders in software) and get about 3x. Lower a limit when an optimisation lands; raise one only on purpose and say why in the commit.
+- On a real GPU, `HK_RIDE_SEC=8 npm run test:perf` also rides 8 s in real time and records frame, physics and render times. In the game, `?perf=1` shows the same numbers on screen (also on a phone).
+- Level of detail: trees, bushes, hedges and fences have full shape and cast shadows only within 85 m of the shadow box centre (around the player, 25 m ahead); further out they are a few triangles without shadow. The near set is refreshed after 6 m of movement or when something is cut.
+- The terrain is drawn as 8×8 tiles so those outside the view are skipped; the view distance ahead is unchanged (fog at 360 m, about 14 s ahead at 90 km/h).
+- Building a world yields to the browser between stages (the frame loop pauses) and compiles shaders in the background, so the page never locks up for long. Polygons are filled row by row, not cell by cell.
+- Searches, OSM data, elevation tiles and shared worlds are cached in IndexedDB (30 days, a year, for good; 120 MB cap).
+

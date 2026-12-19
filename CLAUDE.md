@@ -43,5 +43,6 @@ The original prototype is `docs/prototyp/hoverklipp.html`: a single ~1,700-line 
 ## Way of working
 
 - Small, working steps; commit often.
-- Run the game in the browser and look at it after every visual change. Measure the frame rate on a phone before calling performance work done.
+- Run the game in the browser and look at it after every visual change. Measure the frame rate on a phone before calling performance work done (`?perf=1` shows the numbers).
+- Every build must pass the performance budget (`npm run test:perf`, `perf-budget.json`); measure before and after a change that may affect speed, and tighten the budget when it improves.
 - Ask before choosing a backend or adding paid services.
