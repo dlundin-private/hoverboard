@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, appendFileSync } from 'node:fs';
 
 // Builds each saved place (tests/fixtures), renders two fixed views, rides 8 s on autopilot and
 // compares the numbers with perf-budget.json. Counts (draw calls, triangles, shadow casters,
@@ -23,11 +23,17 @@ for (const name of Object.keys(budget.places)) {
     writeFileSync('tests/perf-report.json', JSON.stringify(report, null, 2));
     const limits: Limits = { ...budget.default, ...budget.places[name] };
     const over: string[] = [];
+    const rows: string[] = [];
     for (const [path, max] of Object.entries(limits)) {
       const v = get(res, path);
       console.log(`${name.padEnd(13)} ${path.padEnd(20)} ${String(v).padStart(10)}  (budget ${max})`);
-      if (typeof v === 'number' && v > max) over.push(`${path} = ${v} > ${max}`);
+      const bad = typeof v === 'number' && v > max;
+      if (bad) over.push(`${path} = ${v} > ${max}`);
+      rows.push(`| ${name} | ${path} | ${v} | ${max} | ${bad ? 'OVER' : 'ok'} |`);
     }
+    // In GitHub Actions: a table on the run's summary page and an annotation per breach (both visible without signing in)
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n### Performance: ${name}\n| place | metric | value | budget | |\n|---|---|---|---|---|\n${rows.join('\n')}\n`);
+    if (process.env.GITHUB_ACTIONS) for (const o of over) console.log(`::error title=Performance budget (${name})::${o}`);
     expect(errors, 'page errors').toEqual([]);
     expect(over, 'over budget').toEqual([]);
   });

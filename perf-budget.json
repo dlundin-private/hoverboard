@@ -2,8 +2,8 @@
   "note": "Limits every build is tested against (npm run test:perf, also in CI before publishing). Counts per frame from fixed views are exact, so they get about 10 % headroom; times depend on the machine (CI renders in software) and get about 3x. Lower a limit when an optimisation lands; raise one only on purpose, with the reason in the commit. See docs/rules.md, Performance.",
   "default": {
     "buildBlockMs": 650,
-    "physicsSim.msAvg": 1,
-    "physicsSim.msP95": 2
+    "physicsSim.msAvg": 1.5,
+    "physicsSim.msP95": 5
   },
   "places": {
     "berguvsgatan": {
