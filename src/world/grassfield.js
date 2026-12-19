@@ -65,7 +65,7 @@ function bladeMaterial(uniforms, near) {
         vec2 muv=(bp-uMaskB.xy)*uMaskB.zw;
         vec4 m=texture2D(uMask,muv);
         float inside=step(0.0,muv.x)*step(muv.x,1.0)*step(0.0,muv.y)*step(muv.y,1.0);
-        float h=m.r*${MAX_H.toFixed(2)}*inside*(0.75+0.5*gh(cid+3.1));
+        float h=m.r*${MAX_H.toFixed(2)}*inside*(0.6+0.7*gh(cid+3.1));
         // fade the layer in/out at its radii so the two layers blend
         float fade=smoothstep(uR0-4.0,uR0,dist)*(1.0-smoothstep(uR1-6.0,uR1,dist));
         ${near ? 'fade=1.0-smoothstep(uR1-6.0,uR1,dist);' : ''}
@@ -75,7 +75,7 @@ function bladeMaterial(uniforms, near) {
         vec2 across=vec2(cos(yaw),sin(yaw));
         // lean: random direction, plus mown blades lie down along the cut direction
         float cutDir=m.g*6.2831;
-        vec2 lean=vec2(cos(yaw*1.7),sin(yaw*1.7))*(0.15+0.25*gh(cid+9.1));
+        vec2 lean=vec2(cos(yaw*1.7),sin(yaw*1.7))*(0.2+0.4*gh(cid+9.1));
         lean=mix(lean,vec2(sin(cutDir),cos(cutDir))*0.9,cutLawn);
         float t=position.y;
         float wind=(vnoise(bp*0.08+uTime*vec2(0.35,0.2))-0.5)*1.6*(1.0-cutLawn);
@@ -84,7 +84,7 @@ function bladeMaterial(uniforms, near) {
         vGT=t;
       `)
       .replace('#include <begin_vertex>', `
-        float w=uWidth*(0.8+0.5*gh(cid+5.5))*(1.0+cutLawn*0.6);
+        float w=uWidth*(0.7+0.6*gh(cid+5.5))*(1.0+cutLawn*0.3);
         vec3 transformed=vec3(bp.x,terH(bp),bp.y);
         transformed.xz+=across*position.x*w;
         transformed.xz+=sway*h*t*t;
@@ -226,9 +226,9 @@ export class GrassField {
   /** Creates the two blade layers. quality 0..2 sets density. */
   build(parent, quality = 2) {
     const q = [
-      { nN: 150, spN: 0.26, rN: 18, nM: 170, spM: 0.7, rM: 58 },
-      { nN: 200, spN: 0.22, rN: 21, nM: 210, spM: 0.62, rM: 64 },
-      { nN: 260, spN: 0.18, rN: 23, nM: 250, spM: 0.55, rM: 68 },
+      { nN: 220, spN: 0.19, rN: 20, nM: 210, spM: 0.55, rM: 58 },
+      { nN: 290, spN: 0.155, rN: 22, nM: 270, spM: 0.46, rM: 62 },
+      { nN: 340, spN: 0.13, rN: 22, nM: 320, spM: 0.4, rM: 64 },
     ][quality];
     for (const m of this.meshes) { m.parent && m.parent.remove(m); m.geometry.dispose(); m.material.dispose(); }
     this.meshes = [];
@@ -238,8 +238,8 @@ export class GrassField {
       const mesh = new THREE.Mesh(g, bladeMaterial(u, near));
       mesh.frustumCulled = false; mesh.receiveShadow = true; parent.add(mesh); this.meshes.push(mesh);
     };
-    mk(true, q.nN, q.spN, 0, q.rN, 3, 0.07);
-    mk(false, q.nM, q.spM, q.rN, q.rM, 1, 0.2);
+    mk(true, q.nN, q.spN, 0, q.rN, 4, 0.045);
+    mk(false, q.nM, q.spM, q.rN, q.rM, 2, 0.11);
     this.quality = quality;
   }
 

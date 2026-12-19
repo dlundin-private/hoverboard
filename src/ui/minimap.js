@@ -48,6 +48,16 @@ export function setMapWorld(W) {
     c.strokeStyle = l.c === 'r' ? '#5d626b' : '#d8d1c4'; c.lineWidth = Math.max(1.2, l.w * S);
     c.beginPath(); c.moveTo(X(l.p[0]), Z(l.p[1])); for (let i = 2; i < l.p.length; i += 2) c.lineTo(X(l.p[i]), Z(l.p[i + 1])); c.stroke();
   }
+  // street names along their longest straight piece
+  c.font = '600 9px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  for (const st of W.mapStreets || []) {
+    const p = st.pts; let bi = -1, bl = 0;
+    for (let i = 0; i + 3 < p.length; i += 2) { const L = Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]); if (L > bl) { bl = L; bi = i; } }
+    if (bi < 0 || bl * S < c.measureText(st.name).width + 6) continue;
+    let a = Math.atan2(p[bi + 3] - p[bi + 1], p[bi + 2] - p[bi]); if (a > Math.PI / 2) a -= Math.PI; if (a < -Math.PI / 2) a += Math.PI;
+    c.save(); c.translate(X((p[bi] + p[bi + 2]) / 2), Z((p[bi + 1] + p[bi + 3]) / 2)); c.rotate(a);
+    c.lineWidth = 2.5; c.strokeStyle = 'rgba(40,44,50,.9)'; c.strokeText(st.name, 0, 0); c.fillStyle = '#fff'; c.fillText(st.name, 0, 0); c.restore();
+  }
   // hedges and fences
   const seg = (list, col, wd) => {
     c.strokeStyle = col; c.lineWidth = wd; c.beginPath();

@@ -100,12 +100,13 @@ export function createRider(mats) {
     if (!st.air && jolt > 8) S.crouchV = (S.crouchV || 0) + Math.min(3, jolt * 0.02);
     if (st.landed > 1) S.crouchV = (S.crouchV || 0) + Math.min(4, st.landed * 0.45);
     const kicking = st.kick >= 0;
-    let shift = st.brake ? -0.8 : st.thr > 0 ? 0.6 * st.thr : 0;
+    // weight: over the front foot to go faster, over the back foot to brake
+    let shift = st.brake ? -1 : st.thr > 0 ? 0.85 * st.thr : 0;
     let twist = st.yaw * 0.18;                    // shoulders lead the turn
     if (kicking) {
       // push: sink onto the front leg, open the shoulders toward the direction of travel
       const p = st.kick, dip = Math.sin(Math.min(1, p / 0.7) * Math.PI);
-      crouch = 0.8 + 0.1 * dip; shift = 0.9; twist = 0.9;
+      crouch = 0.8 + 0.1 * dip; shift = 0.7; twist = 0.3;
     }
     spring(S, 'crouch', Math.min(0.85, crouch), 16, 0.55, dt);
     spring(S, 'shift', shift, 11, 0.8, dt);
@@ -117,11 +118,11 @@ export function createRider(mats) {
     // hips: down when crouching, over the front foot when pumping, toward toes/heels in a carve
     // when kicking, the hips move out over the toe edge so the push foot can reach the ground beside the board
     S.kickZ = (S.kickZ || 0) + ((kicking ? 0.34 : 0) - (S.kickZ || 0)) * Math.min(1, 10 * dt);
-    hips.position.set(S.shift * 0.14, 0.97 - c * 0.36, toe * 0.18 - heel * 0.26 + S.kickZ);
+    hips.position.set(S.shift * 0.22, 0.97 - c * 0.36, toe * 0.18 - heel * 0.26 + S.kickZ);
     hips.rotation.set(0.05 + c * 0.15, S.shift * 0.12 + S.twist * 0.25, 0);
     // back bends forward with the crouch; chest counter-rotates against the hips
-    spine.rotation.set(0.15 + c * 0.25 + toe * 0.2 - heel * 0.08, S.twist * 0.35, -S.shift * 0.06);
-    chest.rotation.set(0.08 + c * 0.15 + toe * 0.15, S.twist * 0.45, -S.lean * 0.15);
+    spine.rotation.set(0.15 + c * 0.25 + toe * 0.2 - heel * 0.08, S.twist * 0.35, -S.shift * 0.32);
+    chest.rotation.set(0.08 + c * 0.15 + toe * 0.15, S.twist * 0.45, -S.lean * 0.15 - S.shift * 0.18);
     neck.rotation.set(-0.15 - c * 0.35, 0.95 - S.twist * 0.8, S.lean * 0.15);  // eyes on the line ahead
     head.rotation.set(0, 0.2, 0);
 
@@ -147,9 +148,9 @@ export function createRider(mats) {
 
     // arms: out for balance, lagging behind the body; in a deep carve the inner hand reaches for the ground
     const lag = S.armLag;
-    armL.sh.rotation.set(-0.25 - toe * 1.5 + heel * 0.25 - lag * 0.4, 0, 0.62 + toe * 0.25 + heel * 0.45 + c * 0.2);
+    armL.sh.rotation.set(-0.25 - toe * 1.5 + heel * 0.25 - lag * 0.4, 0, 0.62 + toe * 0.25 + heel * 0.45 + c * 0.2 - S.shift * 0.35);
     armL.el.rotation.set(-0.45 + toe * 0.35, 0, 0);
-    armR.sh.rotation.set(-0.15 + heel * 1.3 - toe * 0.2 + lag * 0.4, 0, -0.62 - heel * 0.35 - toe * 0.35 - c * 0.2);
+    armR.sh.rotation.set(-0.15 + heel * 1.3 - toe * 0.2 + lag * 0.4, 0, -0.62 - heel * 0.35 - toe * 0.35 - c * 0.2 - S.shift * 0.35);
     armR.el.rotation.set(-0.45 + heel * 0.25, 0, 0);
     if (st.air) { armL.sh.rotation.z += 0.55; armR.sh.rotation.z -= 0.55; armL.el.rotation.x -= 0.3; armR.el.rotation.x -= 0.3; }
     if (kicking) {
@@ -166,5 +167,5 @@ export function createRider(mats) {
     return { hand: _w, reach: Math.max(toe, heel) };
   }
 
-  return { root, update };
+  return { root, update, get shift() { return S.shift; } };
 }

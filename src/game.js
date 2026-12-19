@@ -4,6 +4,7 @@ import * as Places from './world/places.js';
 import * as Backend from './net/backend.js';
 import { fillGardens } from './world/gardens.js';
 import { buildHouses, facadeMaterial } from './world/buildings.js';
+import { buildLabels, numberHouses } from './world/labels.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createRider } from './board/rider.js';
 import { GrassField, CELL as GCELL, MAX_H as GMAX } from './world/grassfield.js';
@@ -187,12 +188,12 @@ function mergeGeos(list,color){
 
 // ---------- shared builder for generated and real worlds
 function newBuilder(key,minX,maxX,minZ,maxZ){
-  if(world){scene.remove(world);world.traverse(o=>{if(o.isInstancedMesh){if(o.dispose)o.dispose();if(o.userData.lods)o.userData.lods.forEach(g=>g.dispose());else if(o.geometry._chunk)o.geometry.dispose()}else if(o.isMesh&&o.geometry._own)o.geometry.dispose()})}
+  if(world){scene.remove(world);world.traverse(o=>{if(o.userData&&o.userData.dispose)o.userData.dispose();if(o.isInstancedMesh){if(o.dispose)o.dispose();if(o.userData.lods)o.userData.lods.forEach(g=>g.dispose());else if(o.geometry._chunk)o.geometry.dispose()}else if(o.isMesh&&o.geometry._own)o.geometry.dispose()})}
   falls.length=0;recentBurn.length=0;if(W&&W.grass)W.grass.dispose();
   world=new THREE.Group();scene.add(world);
   const rnd=rngFrom(hashStr(key));
   const B={key,rnd,minX,maxX,minZ,maxZ,R:(a,b)=>a+(b-a)*rnd(),pick:a=>a[Math.floor(rnd()*a.length)],
-    obs:[],beds:[],regions:[],flowers:[],trees:[],bushes:[],hedges:[],fences:[],batches:new Map(),mapRects:[],mapLines:[],houses:[]};
+    obs:[],beds:[],regions:[],flowers:[],trees:[],bushes:[],hedges:[],fences:[],batches:new Map(),mapRects:[],mapLines:[],houses:[],streets:[],addrs:[]};
   const ox=minX-40,oz=minZ-40,onx=Math.ceil((maxX-minX+80)/OC)+1,onz=Math.ceil((maxZ-minZ+80)/OC)+1;
   Object.assign(B,{ox,oz,onx,onz,ogrid:Array.from({length:onx*onz},()=>[])});
   const ci=x=>clamp(Math.floor((x-ox)/OC),0,onx-1),cj=z=>clamp(Math.floor((z-oz)/OC),0,onz-1);
@@ -252,8 +253,11 @@ function finishWorld(B,route,start,extra){
       for(const l of B.mapLines){if(l.c!=='r')continue;const p=l.p;for(let i=0;i+3<p.length;i+=2){const ax=p[i],az=p[i+1],ex=p[i+2]-ax,ez=p[i+3]-az,l2=ex*ex+ez*ez||1e-9;let t=((x-ax)*ex+(z-az)*ez)/l2;t=t<0?0:t>1?1:t;const qx=ax+ex*t,qz=az+ez*t,d=(x-qx)**2+(z-qz)**2;if(d<bd){bd=d;bx=qx;bz=qz}}}
       for(const r of B.mapRects){if(r.c!=='r')continue;const qx=clamp(x,r.x-r.sx/2,r.x+r.sx/2),qz=clamp(z,r.z-r.sz/2,r.z+r.sz/2),d=(x-qx)**2+(z-qz)**2;if(d<bd){bd=d;bx=qx;bz=qz}}
       return bd<1e17?[bx,bz]:null};
-    const hm=new THREE.Mesh(buildHouses(B.houses,{hAt,roadNear,rnd:B.rnd}),FACADE);hm.geometry._own=true;hm.castShadow=true;hm.receiveShadow=true;world.add(hm);
+    var plates=[];
+    const hm=new THREE.Mesh(buildHouses(B.houses,{hAt,roadNear,rnd:B.rnd,plates}),FACADE);hm.geometry._own=true;hm.castShadow=true;hm.receiveShadow=true;world.add(hm);
   }
+  // street name signs and house numbers
+  {const lab=buildLabels(B.streets,typeof plates!=='undefined'?plates:[],{hAt,lift:TER?0.12:0.045});if(lab)world.add(lab)}
   // grass: a height mask over the whole world; the blades are drawn on the GPU around the camera
   const gf=new GrassField({minX,maxX,minZ,maxZ},TER,rnd);
   for(const r of regions)gf.grow(r,pip);
@@ -276,7 +280,7 @@ function finishWorld(B,route,start,extra){
   world.add(w.heads,w.stems);
   route[route.length-1].finish=true;
   w.genRoute=route;w.genStart=start;w.rings=[];setRoute(route,start);w.routeLen=routeLength(route,start);
-  w.heightAt=hAt;w.terrain=TER;w.mapRects=B.mapRects;w.mapLines=B.mapLines;w.mapAreas=extra&&extra.mapAreas||[];
+  w.heightAt=hAt;w.terrain=TER;w.mapStreets=B.streets;w.mapRects=B.mapRects;w.mapLines=B.mapLines;w.mapAreas=extra&&extra.mapAreas||[];
   Phys.buildPhysics(w,TER);
   setMapWorld(w);
   return w;
@@ -359,6 +363,10 @@ function buildWorld(seedStr){
     for(let s=minZ;s<maxZ-2.5;s+=5){if(inBandZ(s)||inBandZ(s+2.5))continue;flat(c-0.09,c+0.09,s,s+2.5,0.03,M.line)}}
   for(const a of rz){flat(minX,maxX,a,a+ROAD,0.022,M.road);const c=a+ROAD/2;
     for(let s=minX;s<maxX-2.5;s+=5){if(inBandX(s)||inBandX(s+2.5))continue;flat(s,s+2.5,c-0.09,c+0.09,0.031,M.line)}}
+  {const NAMES=['Björkvägen','Lönnvägen','Ekvägen','Lindgatan','Rönnvägen','Hasselstigen','Almvägen','Syrenvägen','Tallvägen','Granvägen','Videvägen','Hagtornsvägen','Fläderstigen','Aspvägen','Körsbärsvägen','Äppelvägen','Plommonstigen','Vinbärsvägen','Sälgvägen','Envägen'];
+    const pool=NAMES.slice();const take=()=>pool.splice(Math.floor(rnd()*pool.length),1)[0]||'Gatan';
+    for(const a of rx)B.streets.push({name:take(),w:ROAD,pts:[a+ROAD/2,minZ,a+ROAD/2,maxZ]});
+    for(const a of rz)B.streets.push({name:take(),w:ROAD,pts:[minX,a+ROAD/2,maxX,a+ROAD/2]})}
   const isPark={};let np=0;
   for(let i=0;i<bwx.length;i++)for(let j=0;j<bwz.length;j++){const p=(bwx[i]>40&&bwz[j]>40)||rnd()<0.26;isPark[i+','+j]=p;if(p)np++}
   for(let k=0;np<3&&k<50;k++){const key=Math.floor(rnd()*bwx.length)+','+Math.floor(rnd()*bwz.length);if(!isPark[key]){isPark[key]=true;np++}}
@@ -431,6 +439,7 @@ function buildWorld(seedStr){
     for(const c of cand){r-=Math.pow(c[2],1.4);if(r<=0){pc=c;break}}
     gi=pc[0];gj=pc[1];visited.add(gi+','+gj);route.push({x:IC(gi),z:JC(gj)});axis=axis==='x'?'z':'x';
   }
+  numberHouses(B.houses,B.streets);
   return finishWorld(B,route,start,{label:(seedStr||'').trim()||'Mitt kvarter',osm:false});
 }
 
@@ -478,9 +487,10 @@ function osmToWorld(osm,name){
   const inB=(x,z,m=40)=>x>bx0-m&&x<bx1+m&&z>bz0-m&&z<bz1+m;
   const pts=refs=>{const o=[];for(const r of refs){const p=P(r);if(p)o.push(p[0],p[1])}return o};
   const anyIn=p=>{for(let i=0;i<p.length;i+=2)if(inB(p[i],p[i+1]))return true;return false};
-  const d={v:1,name,lat0,lon0,b:[Math.round(bx0),Math.round(bx1),Math.round(bz0),Math.round(bz1)],roads:[],areas:[],bld:[],hedge:[],fence:[],wall:[],trees:[],rows:[]};
+  const d={v:2,name,lat0,lon0,streets:[],addr:[],b:[Math.round(bx0),Math.round(bx1),Math.round(bz0),Math.round(bz1)],roads:[],areas:[],bld:[],hedge:[],fence:[],wall:[],trees:[],rows:[]};
   const closed=w=>w.refs.length>3&&w.refs[0]===w.refs[w.refs.length-1];
-  const addArea=(kind,p,t)=>{if(p.length<6||!anyIn(p))return;if(kind==='bld'){let h=parseFloat(t.height);if(!(h>0)){const lv=parseFloat(t['building:levels']);h=lv>0?lv*3+1.5:({house:6.5,detached:6.5,residential:7,semidetached_house:6.5,terrace:7,apartments:13,commercial:9,retail:6,industrial:8,garage:3,garages:3,shed:2.6,carport:2.6,church:14,school:9}[t.building]||7)}d.bld.push([Math.round(Math.min(h,40)*10)/10,...p])}else d.areas.push([kind,...p])};
+  const addArea=(kind,p,t)=>{if(p.length<6||!anyIn(p))return;if(kind==='bld'){let h=parseFloat(t.height);if(!(h>0)){const lv=parseFloat(t['building:levels']);h=lv>0?lv*3+1.5:({house:6.5,detached:6.5,residential:7,semidetached_house:6.5,terrace:7,apartments:13,commercial:9,retail:6,industrial:8,garage:3,garages:3,shed:2.6,carport:2.6,church:14,school:9}[t.building]||7)}d.bld.push([Math.round(Math.min(h,40)*10)/10,...p]);
+    if(t['addr:housenumber']){let cx=0,cz=0;for(let i=0;i<p.length;i+=2){cx+=p[i];cz+=p[i+1]}d.addr.push([String(t['addr:housenumber']).slice(0,8),Math.round(cx/(p.length/2)*10)/10,Math.round(cz/(p.length/2)*10)/10])}}else d.areas.push([kind,...p])};
   for(const w of osm.ways.values()){
     const t=w.tags,p=pts(w.refs);if(p.length<4)continue;
     if(t.highway&&!t.area){const wd=DRIVE[t.highway]||PATHS[t.highway];if(wd&&anyIn(p)){
@@ -488,7 +498,8 @@ function osmToWorld(osm,name){
       let cls=DRIVE[t.highway]?'r':'p';
       if(t.highway==='footway'&&t.footway==='sidewalk')cls='s';
       if(cls==='r'){const sw=sidewalkOf(t);if(sw)cls+=sw}
-      d.roads.push([cls,+(t.width>0&&t.width<20?t.width:wd),...p])}continue}
+      d.roads.push([cls,+(t.width>0&&t.width<20?t.width:wd),...p]);
+      if(t.name&&DRIVE[t.highway])d.streets.push([String(t.name).slice(0,40),+(t.width>0&&t.width<20?t.width:wd),...p])}continue}
     if(t.barrier==='hedge'){if(anyIn(p))d.hedge.push(p);continue}
     if(t.barrier==='fence'||t.barrier==='guard_rail'){if(anyIn(p))d.fence.push(p);continue}
     if(t.barrier==='wall'||t.barrier==='city_wall'){if(anyIn(p))d.wall.push(p);continue}
@@ -499,7 +510,8 @@ function osmToWorld(osm,name){
     if(r.tags.type!=='multipolygon')continue;const k=classifyArea(r.tags);if(!k)continue;
     for(const m of r.mem){if(m.type!=='way'||(m.role&&m.role!=='outer'))continue;const w=osm.ways.get(m.ref);if(w&&closed(w))addArea(k,pts(w.refs),r.tags)}
   }
-  for(const nd of osm.nodes.values()){if(nd.tags&&nd.tags.natural==='tree'){const x=Math.round((nd.lon-lon0)*kx*10)/10,z=Math.round(-(nd.lat-lat0)*kz*10)/10;if(inB(x,z,0))d.trees.push(x,z)}}
+  for(const nd of osm.nodes.values()){if(nd.tags&&nd.tags['addr:housenumber']){const x=Math.round((nd.lon-lon0)*kx*10)/10,z=Math.round(-(nd.lat-lat0)*kz*10)/10;if(inB(x,z,0))d.addr.push([String(nd.tags['addr:housenumber']).slice(0,8),x,z])}
+    if(nd.tags&&nd.tags.natural==='tree'){const x=Math.round((nd.lon-lon0)*kx*10)/10,z=Math.round(-(nd.lat-lat0)*kz*10)/10;if(inB(x,z,0))d.trees.push(x,z)}}
   return d;
 }
 // ground surface that follows the height; surface colors are painted per vertex
@@ -585,6 +597,12 @@ function buildWorldFromData(d,key){
     B.house(p,base,villa?clamp(h*0.55,2.7,5.8):h,villa?{}:{gable:false,wall:B.pick([0xb3ada4,0xd9cdb4,0x9c4a32,0xc9c2b6,0x8e8a84]),roof:0x55585e,door:ar>60?B.pick(DOOR_COLS):null});
     B.addObs({t:'p',pts:p,h,y0:base,x0:bb.x0,x1:bb.x1,z0:bb.z0,z1:bb.z1});bInfo.push({p,bb,area:polyArea(p),h});
   }
+  // street names and house numbers (worlds fetched before 2026-12-19 have none)
+  for(const st of(Array.isArray(d.streets)?d.streets:[])){const p=validFlat(st.slice(2),4);if(p&&typeof st[0]==='string')B.streets.push({name:st[0],w:clamp(+st[1]||8,3,20),pts:p})}
+  {const ad=(Array.isArray(d.addr)?d.addr:[]).filter(a=>typeof a[0]==='string'&&isFinite(a[1])&&isFinite(a[2]));
+    for(const H of B.houses){let gx=0,gz=0;const m=H.p.length/2;for(let i=0;i<m;i++){gx+=H.p[i*2];gz+=H.p[i*2+1]}gx/=m;gz/=m;
+      let best=null,bd=8;for(const a of ad){if(pip(H.p,a[1],a[2])){best=a;break}const dd=Math.hypot(a[1]-gx,a[2]-gz);if(dd<bd){bd=dd;best=a}}
+      if(best)H.num=best[0]}}
   // hedges, fences, walls
   for(const[kind,list]of[['hedge',d.hedge],['fence',d.fence],['wall',d.wall]]){
     for(const ln of(Array.isArray(list)?list:[])){const p=validFlat(ln,4);if(!p)continue;const h=kind==='hedge'?R(1.1,1.4):undefined;for(let i=0;i<p.length-2;i+=2)B.line(kind,p[i],p[i+1],p[i+2],p[i+3],h)}
@@ -811,10 +829,15 @@ const beam2=beam.clone();beam2.material=beam.material.clone();beam2.material.opa
 // ---------- particles
 const PN=1600,pPos=new Float32Array(PN*3),pCol=new Float32Array(PN*3),pVel=new Float32Array(PN*3),pLife=new Float32Array(PN),pGrav=new Float32Array(PN),pFloor=new Float32Array(PN);
 for(let i=0;i<PN;i++)pPos[i*3+1]=-50;
-const pGeo=new THREE.BufferGeometry();pGeo.setAttribute('position',new THREE.BufferAttribute(pPos,3));pGeo.setAttribute('color',new THREE.BufferAttribute(pCol,3));
-const pts=new THREE.Points(pGeo,new THREE.PointsMaterial({size:0.17,vertexColors:true}));pts.frustumCulled=false;scene.add(pts);
+// Particles are thin, tumbling slivers (cut grass, leaves, splinters), not square points.
+const pAng=new Float32Array(PN*3),pSpin=new Float32Array(PN*3);
+const pMesh=new THREE.InstancedMesh((()=>{const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute([-0.018,-0.08,0, 0.018,-0.08,0, 0.006,0.02,0.012, -0.018,-0.08,0, 0.006,0.02,0.012, -0.004,0.02,0.012, -0.004,0.02,0.012, 0.006,0.02,0.012, 0.0,0.09,0.03],3));
+  g.computeVertexNormals();return g})(),new THREE.MeshLambertMaterial({side:THREE.DoubleSide,emissive:0x101808}),PN);
+pMesh.frustumCulled=false;pMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(pMesh);
+{const z=new THREE.Matrix4().makeScale(0,0,0);for(let i=0;i<PN;i++){pMesh.setMatrixAt(i,z);pMesh.setColorAt(i,tmpC.setRGB(0.4,0.6,0.2))}}
 let pHead=0;
-function spawn(x,y,z,vx,vy,vz,r,g,b,gr=11){const i=pHead;pFloor[i]=hAt(x,z);y+=pFloor[i];pGrav[i]=gr;pHead=(pHead+1)%PN;pPos[i*3]=x;pPos[i*3+1]=y;pPos[i*3+2]=z;pVel[i*3]=vx;pVel[i*3+1]=vy;pVel[i*3+2]=vz;pCol[i*3]=r;pCol[i*3+1]=g;pCol[i*3+2]=b;pLife[i]=0.7+Math.random()*0.9}
+function spawn(x,y,z,vx,vy,vz,r,g,b,gr=11){const i=pHead;pSpin[i*3]=(Math.random()-0.5)*24;pSpin[i*3+1]=(Math.random()-0.5)*24;pSpin[i*3+2]=(Math.random()-0.5)*24;pAng[i*3]=Math.random()*6.3;pAng[i*3+1]=Math.random()*6.3;pMesh.setColorAt(i,tmpP.setRGB(r,g,b));pMesh.instanceColor.needsUpdate=true;pFloor[i]=hAt(x,z);y+=pFloor[i];pGrav[i]=gr;pHead=(pHead+1)%PN;pPos[i*3]=x;pPos[i*3+1]=y;pPos[i*3+2]=z;pVel[i*3]=vx;pVel[i*3+1]=vy;pVel[i*3+2]=vz;pCol[i*3]=r;pCol[i*3+1]=g;pCol[i*3+2]=b;pLife[i]=0.7+Math.random()*0.9}
 function burst(x,y,z,n,hex,spread,carry){tmpC.setHex(hex);for(let k=0;k<n;k++){const v=0.75+Math.random()*0.5;
   spawn(x+(Math.random()-0.5)*spread,y+Math.random()*spread*0.6,z+(Math.random()-0.5)*spread,(Math.random()-0.5)*7+P.vx*carry,1.5+Math.random()*5,(Math.random()-0.5)*7+P.vz*carry,tmpC.r*v,tmpC.g*v,tmpC.b*v)}}
 const flashes=[];
@@ -824,14 +847,20 @@ function spawnFlash(x,y,z,size){
   f.m.material.color.setHex(cfg.blade);f.m.position.set(x,y+hAt(x,z),z);f.size=size;f.life=0.4;f.m.visible=true;
 }
 function updateFlashes(dt){for(const f of flashes){if(f.life<=0)continue;f.life-=dt;const k=1-f.life/0.4;f.m.scale.setScalar(0.4+k*f.size);f.m.material.opacity=Math.max(0,0.95*(1-k));if(f.life<=0)f.m.visible=false}}
+const tmpP=new THREE.Color(),_pq=new THREE.Quaternion(),_pe=new THREE.Euler(),_pv=new THREE.Vector3(),_ps=new THREE.Vector3(),_pm=new THREE.Matrix4();
 const burnHot=new THREE.Color(1,0.62,0.12),burnChar=new THREE.Color(0.13,0.09,0.06);
 function updateParticles(dt){
   for(let i=0;i<PN;i++){if(pLife[i]<=0)continue;pLife[i]-=dt;const j=i*3;
     pVel[j+1]-=pGrav[i]*dt;const drag=Math.exp(-0.8*dt);pVel[j]*=drag;pVel[j+2]*=drag;
     pPos[j]+=pVel[j]*dt;pPos[j+1]+=pVel[j+1]*dt;pPos[j+2]+=pVel[j+2]*dt;
-    if(pPos[j+1]<pFloor[i]+0.04){pPos[j+1]=pFloor[i]+0.04;pVel[j]*=0.4;pVel[j+2]*=0.4;pVel[j+1]=0}
-    if(pLife[i]<=0)pPos[j+1]=-50}
-  pGeo.attributes.position.needsUpdate=true;pGeo.attributes.color.needsUpdate=true;
+    const ground=pPos[j+1]<pFloor[i]+0.03;
+    if(ground){pPos[j+1]=pFloor[i]+0.03;pVel[j]*=0.4;pVel[j+2]*=0.4;pVel[j+1]=0}
+    else{pAng[j]+=pSpin[j]*dt;pAng[j+1]+=pSpin[j+1]*dt;pAng[j+2]+=pSpin[j+2]*dt}
+    // shrink away at the end of life
+    const sc=pLife[i]<=0?0:Math.min(1,pLife[i]*4);
+    _pq.setFromEuler(_pe.set(ground?Math.PI/2:pAng[j],pAng[j+1],ground?0:pAng[j+2]));
+    pMesh.setMatrixAt(i,_pm.compose(_pv.set(pPos[j],pPos[j+1],pPos[j+2]),_pq,_ps.setScalar(sc)))}
+  pMesh.instanceMatrix.needsUpdate=true;
 }
 
 // ---------- sound
@@ -926,7 +955,8 @@ function physics(dt,inp){
     safeT-=dt;if(safeT<=0&&P.grounded&&upY>0.9&&spNow>2){safeT=0.4;let free=true;nearObs(P.x,P.z,2.5,o=>{if(o.t!=='bed'&&o.h&&(!o.ref||o.ref.alive)&&obsOverlap(o,P.x-1.5,P.x+1.5,P.z-1.5,P.z+1.5,0))free=false});if(free)safePos={x:P.x,z:P.z,h:P.h}}
     const stuck=inp.thr!==0&&spNow<0.4&&P.impact>0.2;
     stuckT=upY<0.45?stuckT+dt:stuck?stuckT+dt*0.5:Math.max(0,stuckT-dt);
-    if(stuckT>1.2&&safePos){stuckT=0;kickT=-1;Phys.placeBoard(safePos.x,safePos.z,safePos.h,curShape,hAt(safePos.x,safePos.z));toast('Tillbaka på banan')}}
+    if(upY<0.45&&stuckT>0.6){stuckT=0;startBail()}
+    else if(stuckT>1.2&&safePos){stuckT=0;kickT=-1;Phys.placeBoard(safePos.x,safePos.z,safePos.h,curShape,hAt(safePos.x,safePos.z));toast('Tillbaka på banan')}}
   // stiff springs need short steps: split long frames (low frame rate) into substeps
   const n=dt>0.019?2:1;let landed=0,jumped=false,impact=0;
   for(let k=0;k<n;k++){
@@ -935,6 +965,7 @@ function physics(dt,inp){
     if(P.cuts.length){for(const o of P.cuts)cutObstacle(o);Phys.setPlanarVel(P.vx,P.vz)}
   }
   P.landed=landed;P.jumped=jumped;P.impact=impact;
+  if(impact>9&&!bail)startBail();
   // tricks: integrate rotation while airborne, judge the landing
   // flips only after the throttle has been released once in the air, so holding W over a ramp does not flip you
   if(!P.grounded){if(!airT)airT={yaw:0,pitch:0,t:0,armed:false};if(inp.thr===0)airT.armed=true;airT.yaw+=P.wy*dt;airT.pitch+=P.wr*dt;airT.t+=dt}
@@ -971,6 +1002,33 @@ function cutObstacle(o){
     const now=performance.now();if(now-lastToast>900){lastToast=now;toast(o.kind==='big'?'Timmer! Stort träd fällt':'Litet träd fällt')}
   }
 }
+// ---------- bails (falling off, Tony Hawk style)
+// Only really bad landings (board over 60° off or upside down), half-finished flips and hard
+// crashes into solid things make you fall. The rider tumbles off with the momentum, the board
+// slides on, and after a couple of seconds you are put back on the last safe spot.
+let bail=null;
+const _bq=new THREE.Quaternion(),_be=new THREE.Euler();
+function startBail(){
+  if(bail||!(state==='race'||state==='free'||state==='rec'))return;
+  board.updateMatrixWorld(true);scene.attach(RIDER.root);
+  bail={t:0,pos:RIDER.root.position.clone(),vel:new THREE.Vector3(P.vx*0.85,Math.max(2.5,(P.vy||0)+3),P.vz*0.85),
+    spin:new THREE.Vector3((Math.random()-0.5)*9,(Math.random()-0.5)*6,(Math.random()-0.5)*9)};
+  airT=null;kickT=-1;P.boost=Math.max(0,P.boost-0.3);
+  shake=Math.min(0.9,shake+0.6);tone(90,0.35,0.4,'sine');noise('lowpass',600,0.6,0.5);toast('Krasch!',true);
+}
+function updateBail(dt){
+  const b=bail;b.t+=dt;const R=RIDER.root;
+  b.vel.y-=9.81*dt;b.pos.addScaledVector(b.vel,dt);
+  const gy=hAt(b.pos.x,b.pos.z)+0.25;
+  if(b.pos.y<gy){b.pos.y=gy;if(b.vel.y<0)b.vel.y*=-0.3;b.vel.x*=0.55;b.vel.z*=0.55;b.spin.multiplyScalar(0.55);if(Math.abs(b.vel.y)>1.5)bump(Math.abs(b.vel.y)*1.5)}
+  R.position.copy(b.pos);_bq.setFromEuler(_be.set(b.spin.x*dt,b.spin.y*dt,b.spin.z*dt));R.quaternion.multiply(_bq);
+  if(b.t>2.3)endBail();
+}
+function endBail(){
+  rider.attach(RIDER.root);RIDER.root.position.set(0,0,0);RIDER.root.quaternion.setFromAxisAngle(new THREE.Vector3(0,1,0),-Math.PI/2);
+  const sp=safePos||{x:P.x,z:P.z,h:P.h};Phys.placeBoard(sp.x,sp.z,sp.h,curShape,hAt(sp.x,sp.z));camH=sp.h;bail=null;
+}
+
 // ---------- tricks
 // Spins (around the vertical) count in 180s, flips (around the board's side axis) in full turns.
 // A clean landing - board upright and riding along its length - gives points and boost.
@@ -978,6 +1036,7 @@ let airT=null;
 function landTrick(a){
   const spins=Math.round(Math.abs(a.yaw)/Math.PI),flips=Math.round(a.pitch/(Math.PI*2));
   const flipOk=Math.abs(a.pitch-flips*Math.PI*2)<1.1;
+  {const up0=1-2*(P.q.x*P.q.x+P.q.z*P.q.z);if(up0<0.5||Math.abs(a.pitch-flips*Math.PI*2)>1.7){startBail();return}}
   if(!spins&&!flips){if(a.t>1.4){W.trickPts=(W.trickPts||0)+Math.round(a.t*40);toast('Stor luft! +'+Math.round(a.t*40))}return}
   const upY=1-2*(P.q.x*P.q.x+P.q.z*P.q.z),sp=Math.hypot(P.vx,P.vz);
   let off=Math.abs(Math.atan2(Math.sin(Math.atan2(P.vx,P.vz)-P.h),Math.cos(Math.atan2(P.vx,P.vz)-P.h)));
@@ -1066,7 +1125,8 @@ function mow(dt){
   }
   touchedGrass=touched>0;
   if(cut){W.cutArea+=cut*GCELL*GCELL;P.boost=Math.min(1,P.boost+0.0025*cut);const k=Math.max(0.93,1-0.0008*cut);P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz);snip(Math.min(0.35,0.06+cut*0.012));cutFlash=Math.max(cutFlash,1);mowLevel=Math.min(1,mowLevel+cut*0.02)}
-  else if(touched&&!active){const k=Math.exp(-dt*(1.1+touched*0.04));P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz)}
+  // too slow to cut: tall grass drags, in proportion to how much of the board is in it (gentle enough to reach cutting speed)
+  else if(touched&&!active){const frac=Math.min(1,touched*GCELL*GCELL/(4*HW*HL)),k=Math.exp(-dt*0.7*frac);P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz)}
   return active;
 }
 
@@ -1495,6 +1555,7 @@ async function startGame(m,track){
   mode=m;curTrack=track||null;
   if(track)setRoute(track.rings.map((p,i)=>({x:p.x,z:p.z,finish:i===track.rings.length-1})),track.start);
   else setRoute(W.genRoute,W.genStart);
+  if(bail)endBail();
   placePlayer();cpIdx=0;raceT=0;ringTimes=[];raceSegs=[];
   segBase=track?myEntry(track.id,cfg.edge):null;
   showOnly(null);hud.classList.remove('hidden');status.classList.remove('hidden');
@@ -1641,7 +1702,7 @@ function frame(t){
     else{big.textContent=String(now);big.style.opacity=1}
   }
   if(playing||state==='done'){
-    physics(dt,state==='done'?NOINPUT:readInput());P.simT=(P.simT||0)+dt;
+    physics(dt,state==='done'||bail?NOINPUT:readInput());if(bail)updateBail(dt);P.simT=(P.simT||0)+dt;
     active=mow(dt);
     if(state==='race'){
       raceT+=dt;const c=W.route[cpIdx];
@@ -1663,7 +1724,8 @@ function frame(t){
   {let dh=P.h-lastV.h;dh=Math.atan2(Math.sin(dh),Math.cos(dh));const yaw=(playing||state==='done')&&dt>0?dh/dt:0;lastV.h=P.h;
     latA+=(clamp(yaw,-4,4)-latA)*Math.min(1,6*dt);}
   const fwdSp=P.vx*fx+P.vz*fz,leanT=P.grounded&&sp>3?clamp(Math.atan(-fwdSp*latA/9.81),-0.95,0.95):0;leanS+=(leanT-leanS)*Math.min(1,7*dt);
-  board.quaternion.copy(P.q);board.rotateZ(leanS);
+  // the board follows the rider's weight: nose dips a little on throttle, rises when braking
+  board.quaternion.copy(P.q);board.rotateZ(leanS);board.rotateX(clamp(RIDER.shift,-1,1)*(RIDER.shift>0?0.035:0.07));
   const rs=RIDER.update({sp,thr:P.thr||0,brake:!!P.brake,lean:leanS,yaw:latA,vy:P.vy||0,air:!P.grounded,landed:P.landed||0,kick:kickT,hw:curShape.hw,groundY:-(P.y-P.gy)+0.02,dt});
   // deep turn at speed: the inner hand brushes through tall grass
   if(playing&&rs.reach>0.5&&sp>7&&P.grounded&&W.n)handBrush(rs.hand,dt);
@@ -1683,7 +1745,9 @@ function frame(t){
 
   const wantFar=state==='menu';if(wantFar!==farOn){farOn=wantFar;setRange(farOn)}
   rider.visible=!(view==='fp'&&state!=='menu'&&state!=='garage');
-  if(state==='menu'){
+  if(bail){
+    const k=1-Math.exp(-4*dt),bp=bail.pos;camera.position.x+=(bp.x-Math.sin(camH)*6-camera.position.x)*k;camera.position.y+=(bp.y+3-camera.position.y)*k;camera.position.z+=(bp.z-Math.cos(camH)*6-camera.position.z)*k;camera.lookAt(bp.x,bp.y+0.3,bp.z);
+  }else if(state==='menu'){
     orbit+=dt*0.05;const rad=Math.max(W.maxX-W.minX,W.maxZ-W.minZ)*0.5;
     camera.position.set(Math.cos(orbit)*rad,rad*0.55,Math.sin(orbit)*rad);camera.lookAt(0,0,0);
     if(fovNow!==55){fovNow=55;camera.fov=55;camera.updateProjectionMatrix()}
@@ -1745,4 +1809,4 @@ function frame(t){
 requestAnimationFrame(frame);
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&AC)AC.suspend();else if(AC&&state!=='menu')AC.resume()});
 // debugging in development mode
-if(import.meta.env.DEV)window.__hk={P,get W(){return W},get state(){return state},keys,Phys,get shape(){return curShape},cfg,renderer,sun,scene,camera,RIDER,board};
+if(import.meta.env.DEV)window.__hk={P,get W(){return W},get state(){return state},keys,Phys,get shape(){return curShape},cfg,renderer,sun,scene,camera,RIDER,board,startBail,get bail(){return bail}};

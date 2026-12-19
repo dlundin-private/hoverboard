@@ -15,11 +15,15 @@
 
 ## Grass
 - The grass lives in a mask over the whole world (0.5 m cells: height, cut direction, burnt). Blades are generated on the GPU around the camera in two layers; the ground beyond is tinted from the same mask.
-- Cutting leaves a 7 cm lawn, shaded in stripes by the direction it was cut. The edges cut whatever they pass fast enough, also when skimming in the air. Slow riding through tall grass brakes the board.
+- Cutting leaves a 7 cm lawn, shaded in stripes by the direction it was cut. The edges cut whatever they pass fast enough, also when skimming in the air. Slow riding through tall grass drags the board, in proportion to how much of it is in the grass (about 0.7/s at most), so you can always reach cutting speed.
 
 ## Tricks
 - In the air A/D spin the board; after releasing the throttle once, W does a front flip and S a back flip.
 - Spins count in 180s, flips in full turns. A clean landing (upright, riding along the board, or backwards after an odd number of 180s = switch) gives points (180 per half spin, 500 per flip, plus airtime) and boost. A crooked landing costs 40 % of your speed.
+
+## Bails
+- You fall off (Tony Hawk style) only on really bad landings (board over about 60° off or upside down), half-finished flips (more than about 100° short), or crashes into something solid with a speed change over 9 m/s. The rider tumbles with the momentum, the board slides on, and after 2.3 s you are back on the last safe spot. A bail costs 30 % boost.
+- Landing a bit crooked only costs 40 % of your speed.
 
 ## Edges
 | | Rakblad | Laser |
@@ -44,6 +48,9 @@ Speed lost per cut: bush 7 %, hedge 6 %, fence 8 %, small tree 14 %, big tree 22
 | Katana | 0.46 | 1.38 | +3 | 0.92 |
 
 Customisation: shape, deck colour, pattern (plain, stripe, flames, tiger, checks, carbon), blade and glow colour, suit.
+
+## Labels
+- Street names are painted discreetly on the road (in a lane, every 90 m); house numbers sit on a plaque beside the door. Real places take them from OpenStreetMap (named highways, addr:housenumber on buildings and address nodes); places fetched before 2026-12-19 have none until fetched again. The generated block gets Swedish street names and numbers along each street (odd on one side, even on the other).
 
 ## Worlds
 - Generated block: deterministic from a name (seeded random). Streets 10 m wide, blocks 36, 80 or 124 m. About 370 × 400 m.

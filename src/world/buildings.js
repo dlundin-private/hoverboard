@@ -122,6 +122,8 @@ export function buildHouses(houses, opts) {
         // step
         const sc = new THREE.Color(0x9c958b), so = 0.55;
         quad([mx - tx * 0.75, gy + 0.12, mz - tz * 0.75], [mx - tx * 0.75 + nx * so, gy + 0.12, mz - tz * 0.75 + nz * so], [mx + tx * 0.75 + nx * so, gy + 0.12, mz + tz * 0.75 + nz * so], [mx + tx * 0.75, gy + 0.12, mz + tz * 0.75], sc);
+        // house number plaque beside the door
+        if (H.num && opts.plates) opts.plates.push({ text: H.num, x: mx + tx * 0.95, y: gy + 1.75, z: mz + tz * 0.95, nx, nz });
       }
     }
   }

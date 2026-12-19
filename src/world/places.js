@@ -48,6 +48,7 @@ export async function fetchOSM(lat, lon, half, onStatus) {
   relation["type"="multipolygon"]["natural"](${bb});
   relation["type"="multipolygon"]["building"](${bb});
   node["natural"="tree"](${bb});
+  node["addr:housenumber"](${bb});
 );
 (._;>;);
 out body;`;
