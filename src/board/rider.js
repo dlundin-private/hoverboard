@@ -9,6 +9,7 @@
 // board — crouching into landings, leading turns with the shoulders, pumping
 // weight forward and back — and stands still and tight when riding straight.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const L1 = 0.45, L2 = 0.45;          // thigh, shin
 const FOOT_X = 0.31, DECK_Y = 0.07;  // foot positions on the deck
@@ -80,7 +81,7 @@ export function createRider(mats) {
     lg.ft.rotation.set(th1 - bend - hips.rotation.x, footYaw, -roll);
   }
 
-  const S = { crouch: 0.3, shift: 0, lean: 0, twist: 0, armLag: 0, look: 0 };
+  const S = { crouch: 0.3, shift: 0, lean: 0, twist: 0, armLag: 0, look: 0, bal: 0 };
   const fL = new THREE.Vector3(), fR = new THREE.Vector3();
   let lastVy = 0;
 
@@ -167,11 +168,45 @@ export function createRider(mats) {
       armR.el.rotation.x = -0.7; armL.el.rotation.x = -0.6;
     }
 
+    // safety: a bad input must not leave the body in an invalid pose for good
+    for (const k in S) if (!Number.isFinite(S[k])) S[k] = 0;
     const hand = toe > heel ? armL.hand : armR.hand;
     root.updateMatrixWorld(true);
     hand.getWorldPosition(_w);
     return { hand: _w, reach: Math.max(toe, heel) };
   }
 
+  skinify(root);
   return { root, update, bones: { hips, spine, chest, neck, armL, armR, legL, legR }, get shift() { return S.shift; } };
+}
+
+// All the body parts (about 30 boxes and spheres) drawn as one skinned mesh: each part is rigidly
+// bound to the group it hangs in, which serves as its bone. One draw call per material (five)
+// instead of one per part, for the picture and again for the shadow. The groups stay ordinary
+// Object3Ds, so the animation, the IK and the ragdoll move them exactly as before.
+function skinify(root) {
+  root.updateMatrixWorld(true);
+  const bones = [], index = new Map(), byMat = new Map(), parts = [];
+  root.traverse((o) => { if (o.isMesh) parts.push(o); });
+  const toRoot = new THREE.Matrix4().copy(root.matrixWorld).invert(), m4 = new THREE.Matrix4();
+  for (const m of parts) {
+    const bone = m.parent;
+    if (!index.has(bone)) { index.set(bone, bones.length); bones.push(bone); }
+    let g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+    g.applyMatrix4(m4.multiplyMatrices(toRoot, m.matrixWorld));
+    const n = g.attributes.position.count, si = new Uint16Array(n * 4), sw = new Float32Array(n * 4), b = index.get(bone);
+    for (let i = 0; i < n; i++) { si[i * 4] = b; sw[i * 4] = 1; }
+    g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+    g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+    if (!byMat.has(m.material)) byMat.set(m.material, []);
+    byMat.get(m.material).push(g);
+    m.visible = false;   // kept as a transform (the hands are read for the grass brush)
+  }
+  const mats = [...byMat.keys()];
+  const geo = mergeGeometries(mats.map((mt) => mergeGeometries(byMat.get(mt))), true);
+  const sm = new THREE.SkinnedMesh(geo, mats);
+  sm.castShadow = true; sm.receiveShadow = false; sm.frustumCulled = false;
+  root.add(sm); sm.updateMatrixWorld(true);
+  sm.bind(new THREE.Skeleton(bones), sm.matrixWorld);
+  return sm;
 }
