@@ -27,6 +27,8 @@ Project notes for contributors (and for Claude Code) are in `CLAUDE.md`; rules, 
 ## Credits
 - Physics: [Rapier](https://rapier.rs) by Dimforge — Apache License 2.0
 - 3D rendering: [three.js](https://threejs.org) — MIT License
+- Installable app and offline start: [Workbox](https://developer.chrome.com/docs/workbox) via [vite-plugin-pwa](https://vite-pwa-org.netlify.app) — MIT License
+- GPU timing in the performance overlay: [stats-gl](https://github.com/RenaudRohlinger/stats-gl) by Renaud Rohlinger — MIT License
 - Map data: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors — ODbL. Place search by [Nominatim](https://nominatim.org), data via the [Overpass API](https://overpass-api.de).
 - Elevation: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen / AWS Open Data)
 

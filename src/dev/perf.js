@@ -14,6 +14,20 @@ const S = {
 
 const now = () => performance.now();
 
+// GPU time per frame with stats-gl (MIT), via WebGL timer queries. Loaded only when measuring.
+// Not every browser has timer queries (Safari/iOS needs a feature flag, CI renders in software):
+// then the GPU time is null.
+let prof = null;
+export async function enableGpu(renderer) {
+  if (prof) return prof.ext ? true : false;
+  try {
+    const { StatsProfiler } = await import('stats-gl');
+    prof = new StatsProfiler({ trackGPU: true, trackFPS: false, samplesLog: 1 });
+    await prof.init(renderer);   // wraps renderer.render with GPU timer queries
+    return !!prof.ext;
+  } catch { prof = null; return false; }
+}
+
 export function frameStart(renderer) {
   S.t0 = now(); S.marks = { physics: 0, render: 0 };
   renderer.info.autoReset = false; renderer.info.reset();
@@ -23,7 +37,9 @@ export function mark(name) { const t = now(); return () => { S.marks[name] = (S.
 
 export function frameEnd(renderer, dt) {
   const r = renderer.info.render;
-  const s = { frame: now() - S.t0, physics: S.marks.physics, render: S.marks.render, calls: r.calls, tris: r.triangles, dt: dt * 1000 };
+  let gpu = null;
+  if (prof && prof.ext) { prof.update(); const g = prof.getData().gpu; gpu = g > 0 ? g : null; }   // results arrive a frame or two late
+  const s = { frame: now() - S.t0, physics: S.marks.physics, render: S.marks.render, gpu, calls: r.calls, tris: r.triangles, dt: dt * 1000 };
   S.last = s;
   if (S.rec) S.rec.push(s);
   if (S.overlay) { S.hist.push(s); if (S.hist.length > 60) S.hist.shift(); }
@@ -36,6 +52,7 @@ const pct = (arr, p) => { if (!arr.length) return 0; const a = [...arr].sort((x,
 const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
 const r1 = (v) => Math.round(v * 10) / 10;
 
+const gpuOf = (rec, fn) => { const g = rec.map((s) => s.gpu).filter((v) => v != null); return g.length ? r1(fn(g)) : null; };
 /** Summary of recorded frames: averages, 95th percentiles and maxima. */
 export function summarize(rec) {
   const col = (k) => rec.map((s) => s[k]);
@@ -47,6 +64,7 @@ export function summarize(rec) {
     renderMsAvg: r1(avg(col('render'))), renderMsP95: r1(pct(col('render'), 0.95)),
     callsAvg: Math.round(avg(col('calls'))), callsMax: Math.max(0, ...col('calls')),
     trisAvg: Math.round(avg(col('tris'))), trisMax: Math.max(0, ...col('tris')),
+    gpuMsAvg: gpuOf(rec, avg), gpuMsP95: gpuOf(rec, (a) => pct(a, 0.95)),
   };
 }
 
@@ -61,6 +79,7 @@ export function showOverlay(extra) {
       const s = summarize(S.hist), x = S.extra ? S.extra() : {};
       S.overlay.textContent =
         `${s.fps} fps   bild ${s.frameMsAvg} ms (p95 ${s.frameMsP95})\n` +
+        `GPU ${s.gpuMsAvg != null ? s.gpuMsAvg + ' ms (p95 ' + s.gpuMsP95 + ')' : 'mäts inte i den här webbläsaren'}\n` +
         `fysik ${s.physicsMsAvg} ms   rendering ${s.renderMsAvg} ms\n` +
         `ritanrop ${s.callsAvg}   trianglar ${Math.round(s.trisAvg / 1000)}k\n` +
         Object.entries(x).map(([k, v]) => `${k} ${v}`).join('   ');

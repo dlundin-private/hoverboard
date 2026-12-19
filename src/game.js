@@ -13,6 +13,12 @@ import { GrassField, polySpans, CELL as GCELL, MAX_H as GMAX } from './world/gra
 import { initMinimap, setMapWorld, showMinimap, drawMinimap, mapLayer } from './ui/minimap.js';
 import { openEditor } from './ui/editor.js';
 import * as Perf from './dev/perf.js';
+// app updates (service worker): a new version is fetched in the background and switched to
+// the next time the player is in the menu, never in the middle of a ride
+let swUpdate=null;
+if(import.meta.env.PROD&&'serviceWorker' in navigator)import('virtual:pwa-register').then(({registerSW})=>{
+  const upd=registerSW({onNeedRefresh(){swUpdate=upd;if(state==='menu')upd(true)}});
+}).catch(()=>{});
 import { cached } from './net/cache.js';
 import { lodPair, lodUpdate, lodReset } from './world/lod.js';
 await Phys.initPhysics();
@@ -1833,6 +1839,7 @@ async function startGame(m,track){
   refreshRings();
 }
 function showMenu(){
+  if(swUpdate){swUpdate(true);return}   // a newer version is ready: switch now, between rides
   clearRec();state='menu';showOnly(menu);
   hud.classList.add('hidden');status.classList.add('hidden');touchUI.classList.add('hidden');
   big.style.opacity=0;showBest();refreshRings();
@@ -2091,7 +2098,7 @@ function frame(t){
 }
 requestAnimationFrame(frame);
 // ?perf=1 shows the measurement overlay (works in the published game too, e.g. on a phone)
-if(/[?&]perf=1/.test(location.search))Perf.showOverlay(()=>({träd:W&&W.trees?W.trees.length:0,kroppar:Phys.colliderCount(),skugga:shadowLvl,gräs:grassQ,pr:prNow}));
+if(/[?&]perf=1/.test(location.search)){Perf.enableGpu(renderer);Perf.showOverlay(()=>({träd:W&&W.trees?W.trees.length:0,kroppar:Phys.colliderCount(),skugga:shadowLvl,gräs:grassQ,pr:prNow}))}
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&AC)AC.suspend();else if(AC&&state!=='menu')AC.resume()});
 // debugging in development mode
 if(import.meta.env.DEV)window.__hk={P,get W(){return W},get state(){return state},keys,Phys,get shape(){return curShape},cfg,renderer,sun,scene,camera,RIDER,board,startBail,get bail(){return bail}};
@@ -2119,7 +2126,7 @@ if(import.meta.env.DEV)window.__hkBench=async(name,rideSec=8,steps=480)=>{
   const ph=[];state='bench';for(let i=0;i<steps;i++){const t1=performance.now();physics(1/60,benchDrive());if(bail)updateBail(1/60);mow(1/60);ph.push(performance.now()-t1)}
   ph.sort((a,b)=>a-b);const physicsSim={steps,msAvg:Math.round(ph.reduce((a,b)=>a+b,0)/steps*100)/100,msP95:Math.round(ph[Math.floor(steps*0.95)]*100)/100,meters:Math.round(dist)};
   if(bail)endBail();placePlayer();state='free';
-  let ride=null;if(rideSec>0){await new Promise(r=>setTimeout(r,800));Perf.startRecording();await new Promise(r=>setTimeout(r,rideSec*1000));ride=Perf.summarize(Perf.stopRecording())}
+  let ride=null;if(rideSec>0){await Perf.enableGpu(renderer);await new Promise(r=>setTimeout(r,800));Perf.startRecording();await new Promise(r=>setTimeout(r,rideSec*1000));ride=Perf.summarize(Perf.stopRecording())}
   benchDrive=null;const tR=performance.now();
   let casters=0;world.traverse(o=>{if(o.castShadow&&o.visible)casters+=o.isInstancedMesh?o.count:1});
   void tR;return{name,buildMs:Math.round(buildMs),buildBlockMs,trees:W.trees.length,obstacles:W.obs.length,colliders:Phys.colliderCount(),shadowCasters:casters,views,physicsSim,ride};
