@@ -87,7 +87,8 @@ async function tile(z, x, y) {
     const c = new OffscreenCanvas(256, 256), g = c.getContext('2d');
     g.drawImage(bmp, 0, 0);
     const d = g.getImageData(0, 0, 256, 256).data, h = new Float32Array(256 * 256);
-    for (let i = 0; i < h.length; i++) h[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768;
+    // black pixels are 'no data' in Terrarium tiles: keep them out instead of reading -32768 m
+    for (let i = 0; i < h.length; i++) h[i] = d[i * 4] || d[i * 4 + 1] || d[i * 4 + 2] ? d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768 : NaN;
     return h;
   })();
   tileCache.set(k, p);
@@ -121,20 +122,52 @@ export async function fetchTerrain(lat0, lon0, minX, maxX, minZ, maxZ, step = 5,
   }));
   const sample = (fx, fy) => {
     const tx = Math.floor(fx / 256), ty = Math.floor(fy / 256), t = tiles.get(tx + ',' + ty);
-    if (!t) return 0;
+    if (!t) return NaN;
     const ix = Math.min(255, Math.max(0, Math.floor(fx - tx * 256))), iy = Math.min(255, Math.max(0, Math.floor(fy - ty * 256)));
     return t[iy * 256 + ix];
   };
   const bil = (fx, fy) => {
     const x0 = Math.floor(fx - 0.5), y0 = Math.floor(fy - 0.5), ax = fx - 0.5 - x0, ay = fy - 0.5 - y0;
-    const a = sample(x0, y0), b = sample(x0 + 1, y0), c = sample(x0, y0 + 1), d = sample(x0 + 1, y0 + 1);
-    return a * (1 - ax) * (1 - ay) + b * ax * (1 - ay) + c * (1 - ax) * ay + d * ax * ay;
+    const v = [sample(x0, y0), sample(x0 + 1, y0), sample(x0, y0 + 1), sample(x0 + 1, y0 + 1)], w = [(1 - ax) * (1 - ay), ax * (1 - ay), (1 - ax) * ay, ax * ay];
+    let sum = 0, ws = 0; for (let k = 0; k < 4; k++) if (!Number.isNaN(v[k])) { sum += v[k] * w[k]; ws += w[k]; }
+    return ws > 0 ? sum / ws : NaN;
   };
   let h = new Float32Array(nx * nz);
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
     const x = minX + i * step, z = minZ + j * step;
-    // sea depth does not count: the sea lies at sea level
-    h[j * nx + i] = Math.max(-0.5, bil(px(lon0 + x / kx), py(lat0 - z / kz)));
+    // raw heights, below sea level too: the game flattens the sea where OSM coastlines say there is sea
+    h[j * nx + i] = bil(px(lon0 + x / kx), py(lat0 - z / kz));
+  }
+  // fill gaps (no data) from their neighbours, a few rings at a time
+  for (let pass = 0; pass < 40; pass++) {
+    let missing = 0; const o = h.slice();
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const k = j * nx + i; if (!Number.isNaN(h[k])) continue; missing++;
+      let s2 = 0, n2 = 0; for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= nx || jj >= nz) continue; const v = h[jj * nx + ii]; if (!Number.isNaN(v)) { s2 += v; n2++; } }
+      if (n2) o[k] = s2 / n2;
+    }
+    h = o; if (!missing) break;
+  }
+  for (let k = 0; k < h.length; k++) if (Number.isNaN(h[k])) h[k] = 0;
+  // North of 60° the tiles come from ArcticDEM, a surface model: forest canopy and big buildings
+  // show up as 20-35 m high bumps. A grey-scale opening (min filter, then max filter) over
+  // about 150 m removes bumps narrower than that and keeps slopes and broad hills.
+  if (Math.abs(lat0) > 59.5) {
+    const r = Math.max(2, Math.round(75 / step));
+    const pass = (src, fn, alongX) => {
+      const o = new Float32Array(src.length);
+      for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+        let v = src[j * nx + i];
+        for (let d = -r; d <= r; d++) {
+          const ii = alongX ? i + d : i, jj = alongX ? j : j + d;
+          if (ii < 0 || jj < 0 || ii >= nx || jj >= nz) continue;
+          v = fn(v, src[jj * nx + ii]);
+        }
+        o[j * nx + i] = v;
+      }
+      return o;
+    };
+    h = pass(pass(pass(pass(h, Math.min, true), Math.min, false), Math.max, true), Math.max, false);
   }
   // smooth out the tiles' stair steps (two passes of 3×3)
   for (let pass = 0; pass < 2; pass++) {

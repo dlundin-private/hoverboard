@@ -53,7 +53,11 @@ Customisation: shape, deck colour, pattern (plain, stripe, flames, tiger, checks
 - Climate zone from latitude, known dry regions and land cover: desert, dry (Mediterranean-type), tropic, temperate, north (55°+), arctic (66°+). It sets the ground colour, tree species, house styles and grass colour (straw in dry places).
 - Tree line from latitude (about 900 m at 60°, 2100 m at 45°); above it fell, then rock, then snow.
 - Forests: about one tree per 28 m² of OSM forest, species by zone and leaf_type, up to 12 000 trees per place; no tall grass under the canopy. Open land far from houses and car roads becomes woodland in forest climates (north, arctic, tropic, temperate mountains above 700 m).
-- Water: multipolygon rings are joined from their parts, inner rings (islands) are land; the sea is flood-filled from coastlines (water on the right-hand side) inside the fetched area, and the terrain is lowered to sea level there.
+- Water: multipolygon rings are joined from their parts, inner rings (islands) are land, and areas reaching far outside the place (big lakes, forests) are clipped to it. The sea comes only from coastlines: flood-filled from them (water on the right-hand side) inside the fetched area and flattened to sea level. Without a coastline nothing is sea, so places below sea level (Death Valley) stay land.
+- Elevation north of 60° comes from ArcticDEM, a surface model that counts forest canopy as ground; a grey-scale opening over about 150 m removes those bumps.
+- Dense cities (buildings cover over 22 % of the area) get paved ground, no wild grass fields or woodland, and no villa-style houses; buildings may be up to 420 m tall. East Asian town houses get dark tiled roofs.
+- Iceland and the Faroes have no wild forest, mossy ground and black sand; mapped sand counts as desert only south of 45°.
+- City walls (barrier=city_wall) are 9 m high and 2.4 m thick.
 - Winter (December-March in the north, June-September in the south, or chosen in the menu): snow above a snow line from latitude (everywhere north of 64°, above about 900 m at 45-55°). Snow hides the grass, whitens trees and roofs, and the board throws powder.
 
 ## Labels

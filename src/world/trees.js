@@ -81,12 +81,16 @@ const ARID = [
 // dry-summer (Mediterranean-type) regions
 const MED = [[30, 44.5, -10, 37], [32, 40, -124, -117], [-38, -30, -73, -70], [-35, -32, 17, 21], [-35, -30, 114, 119]];
 export const isMed = (lat, lon) => MED.some(([a, b, c, d]) => lat >= a && lat <= b && lon >= c && lon <= d);
+// Volcanic, nearly treeless islands: Iceland, the Faroes. Black sand, moss and grass, no wild forest.
+export const isVolcanicTreeless = (lat, lon) => lat > 62.5 && lat < 67 && lon > -25 && lon < -6.3;
 export const isArid = (lat, lon) => ARID.some(([a, b, c, d]) => lat >= a && lat <= b && lon >= c && lon <= d);
 
 /** Climate zone from latitude, longitude and land cover. */
 export function climate(lat, lon, desertShare, greenShare) {
   const a = Math.abs(lat);
-  if (desertShare > 0.1 || (isArid(lat, lon) && greenShare < 0.7) || (a > 12 && a < 36 && greenShare < 0.03)) return 'desert';
+  // deserts: the known dry regions, or a lot of mapped sand (cities have little green too, so green alone does not decide)
+  // mapped sand counts only south of 45°: further north it is beaches, not desert
+  if ((desertShare > 0.1 && a < 45) || (isArid(lat, lon) && greenShare < 0.7)) return 'desert';
   if (a < 22) return 'tropic';
   if (isMed(lat, lon)) return 'dry';
   if (a >= 66) return 'arctic';

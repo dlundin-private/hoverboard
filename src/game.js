@@ -6,7 +6,7 @@ import { fillGardens } from './world/gardens.js';
 import { buildHouses, facadeMaterial } from './world/buildings.js';
 import { buildLabels, numberHouses } from './world/labels.js';
 import { tex as surface } from './world/textures.js';
-import { SPECIES, climate, treeline, pickSpecies } from './world/trees.js';
+import { isVolcanicTreeless, SPECIES, climate, treeline, pickSpecies } from './world/trees.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createRider } from './board/rider.js';
 import { GrassField, CELL as GCELL, MAX_H as GMAX } from './world/grassfield.js';
@@ -263,7 +263,7 @@ function newBuilder(key,minX,maxX,minZ,maxZ){
   B.line=(kind,ax,az,bx,bz,h)=>{
     const L=Math.hypot(bx-ax,bz-az);if(L<0.3)return;
     const ux=(bx-ax)/L,uz=(bz-az)/L,ry=Math.atan2(-uz,ux),cs=Math.cos(ry),sn=Math.sin(ry);
-    const hedge=kind==='hedge',wallK=kind==='wall',th=hedge?0.9:wallK?0.35:0.14,hh=h||(hedge?B.R(1.1,1.3):wallK?1.3:1.0);
+    const hedge=kind==='hedge',wallK=kind==='wall',hh=h||(hedge?B.R(1.1,1.3):wallK?1.3:1.0),th=hedge?0.9:wallK?(hh>3?2.4:0.35):0.14;   // city walls are thick
     const piece=hedge?1.25:wallK?L:2,n=Math.max(1,Math.round(L/piece)),st=L/n;
     for(let k=0;k<n;k++){
       const a0=k*st+(kind==='fence'?0.04:0),a1=(k+1)*st-(kind==='fence'?0.04:0),len=a1-a0,cx=ax+ux*(a0+a1)/2,cz=az+uz*(a0+a1)/2;
@@ -533,10 +533,10 @@ function osmToWorld(osm,name){
   const inB=(x,z,m=40)=>x>bx0-m&&x<bx1+m&&z>bz0-m&&z<bz1+m;
   const pts=refs=>{const o=[];for(const r of refs){const p=P(r);if(p)o.push(p[0],p[1])}return o};
   const anyIn=p=>{for(let i=0;i<p.length;i+=2)if(inB(p[i],p[i+1]))return true;return false};
-  const d={v:2,name,lat0,lon0,streets:[],addr:[],b:[Math.round(bx0),Math.round(bx1),Math.round(bz0),Math.round(bz1)],roads:[],areas:[],bld:[],hedge:[],fence:[],wall:[],trees:[],rows:[]};
+  const d={v:2,seaV:1,name,lat0,lon0,streets:[],addr:[],b:[Math.round(bx0),Math.round(bx1),Math.round(bz0),Math.round(bz1)],roads:[],areas:[],bld:[],hedge:[],fence:[],wall:[],trees:[],rows:[]};
   const closed=w=>w.refs.length>3&&w.refs[0]===w.refs[w.refs.length-1];
-  const addArea=(kind,p,t)=>{if(p.length<6||!anyIn(p))return;if(kind==='bld'){let h=parseFloat(t.height);if(!(h>0)){const lv=parseFloat(t['building:levels']);h=lv>0?lv*3+1.5:({house:6.5,detached:6.5,residential:7,semidetached_house:6.5,terrace:7,apartments:13,commercial:9,retail:6,industrial:8,garage:3,garages:3,shed:2.6,carport:2.6,church:14,school:9}[t.building]||7)}d.bld.push([Math.round(Math.min(h,40)*10)/10,...p]);
-    if(t['addr:housenumber']){let cx=0,cz=0;for(let i=0;i<p.length;i+=2){cx+=p[i];cz+=p[i+1]}d.addr.push([String(t['addr:housenumber']).slice(0,8),Math.round(cx/(p.length/2)*10)/10,Math.round(cz/(p.length/2)*10)/10])}}else d.areas.push([kind,...p])};
+  const addArea=(kind,p,t)=>{if(p.length<6||!anyIn(p))return;if(kind==='bld'){let h=parseFloat(t.height);if(!(h>0)){const lv=parseFloat(t['building:levels']);h=lv>0?lv*3+1.5:({house:6.5,detached:6.5,residential:7,semidetached_house:6.5,terrace:7,apartments:13,commercial:9,retail:6,industrial:8,garage:3,garages:3,shed:2.6,carport:2.6,church:14,school:9}[t.building]||7)}d.bld.push([Math.round(Math.min(h,420)*10)/10,...p]);
+    if(t['addr:housenumber']){let cx=0,cz=0;for(let i=0;i<p.length;i+=2){cx+=p[i];cz+=p[i+1]}d.addr.push([String(t['addr:housenumber']).slice(0,8),Math.round(cx/(p.length/2)*10)/10,Math.round(cz/(p.length/2)*10)/10])}}else{const L=Math.max(bx1-bx0,bz1-bz0);if(p.some(v=>Math.abs(v)>L))p=clipRect(p,bx0-200,bx1+200,bz0-200,bz1+200);if(p.length>=6)d.areas.push([kind,...p])}};
   for(const w of osm.ways.values()){
     const t=w.tags,p=pts(w.refs);if(p.length<4)continue;
     if(t.highway&&!t.area){const wd=DRIVE[t.highway]||PATHS[t.highway];if(wd&&anyIn(p)){
@@ -548,7 +548,8 @@ function osmToWorld(osm,name){
       if(t.name&&(DRIVE[t.highway]||t.highway==='pedestrian'||t.highway==='footway'||t.highway==='cycleway'))d.streets.push([String(t.name).slice(0,40),+(t.width>0&&t.width<20?t.width:wd),...p])}continue}
     if(t.barrier==='hedge'){if(anyIn(p))d.hedge.push(p);continue}
     if(t.barrier==='fence'||t.barrier==='guard_rail'){if(anyIn(p))d.fence.push(p);continue}
-    if(t.barrier==='wall'||t.barrier==='city_wall'){if(anyIn(p))d.wall.push(p);continue}
+    if(t.barrier==='city_wall'||t.historic==='citywalls'){if(anyIn(p))(d.cwall||(d.cwall=[])).push(p);continue}
+    if(t.barrier==='wall'){if(anyIn(p))d.wall.push(p);continue}
     if(t.natural==='tree_row'){if(anyIn(p))d.rows.push(p);continue}
     if(closed(w)){const k=classifyArea(t);if(k)addArea(k,p,t)}
   }
@@ -593,12 +594,14 @@ function terrainMesh(areas,minX,maxX,minZ,maxZ){
   const sea=new THREE.Color(AREA_COL.water);
   // bare ground by climate and height: sand in deserts, lush in the tropics; fell, rock and snow above the tree line
   if(TER.zone==='desert')c.setHex(0xcdb382);else if(TER.zone==='dry')c.setHex(0x9d9558);else if(TER.zone==='tropic')c.setHex(0x4f8a35);else if(TER.zone==='north'||TER.zone==='arctic')c.setHex(0x4f6f36);
+  if(TER.urban)c.setHex(0x8e8a83);
+  if(TER.volcanic)c.setHex(0x5d6e3e);   // Iceland: mossy green-grey   // dense city: paved ground between the blocks
   const cHeath=new THREE.Color(AREA_COL.heath),cRock=new THREE.Color(AREA_COL.rock),cSnow=new THREE.Color(AREA_COL.snow),cg=new THREE.Color(),tl=TER.treeline??1e9;
   const sl=TER.snowline??1e9,snowAmt=ah=>Math.max(0,Math.min(1,(ah-sl)/25));
   const groundAt=ah=>{cg.copy(c);if(ah>sl){cg.lerp(cSnow,snowAmt(ah));return cg}if(ah>tl)cg.lerp(cHeath,Math.min(1,(ah-tl)/150));if(ah>tl+350)cg.lerp(cRock,Math.min(1,(ah-tl-350)/200));if(ah>tl+900)cg.lerp(cSnow,Math.min(1,(ah-tl-900)/150));return cg};
   for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){const k=j*nx+i,x=x0+i*st,z=z0+j*st,y=hAt(x,z),cc=y<TER.sea?sea:groundAt(y+TER.base);pos[k*3]=x;pos[k*3+1]=y;pos[k*3+2]=z;col[k*3]=cc.r;col[k*3+1]=cc.g;col[k*3+2]=cc.b}
   // inner rings ('land') go last, so islands are painted back over the lake around them
-  for(const a of[...areas.filter(a=>a.kind!=='land'),...areas.filter(a=>a.kind==='land')]){const isLand=a.kind==='land',cc=isLand?0:AREA_COL[a.kind];if(cc==null)continue;c.setHex(cc);const covers=a.kind!=='water'&&a.kind!=='paved';
+  for(const a of[...areas.filter(a=>a.kind!=='land'),...areas.filter(a=>a.kind==='land')]){const isLand=a.kind==='land',cc=isLand?0:a.kind==='sand'&&TER.volcanic?0x2e2d2c:AREA_COL[a.kind];if(cc==null)continue;c.setHex(cc);const covers=a.kind!=='water'&&a.kind!=='paved';
     const i0=Math.max(0,Math.ceil((a.bb.x0-x0)/st)),i1=Math.min(nx-1,Math.floor((a.bb.x1-x0)/st)),j0=Math.max(0,Math.ceil((a.bb.z0-z0)/st)),j1=Math.min(nz-1,Math.floor((a.bb.z1-z0)/st));
     for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){if(!pip(a.p,x0+i*st,z0+j*st))continue;const k=(j*nx+i)*3;
       if(isLand){const g2=groundAt(pos[k+1]+TER.base);col[k]=g2.r;col[k+1]=g2.g;col[k+2]=g2.b;continue}
@@ -609,6 +612,14 @@ function terrainMesh(areas,minX,maxX,minZ,maxZ){
   const tm=new THREE.Mesh(g,terMat);tm.receiveShadow=true;return tm;
 }
 function worldStats(d){return{roads:d.roads.length,bld:d.bld.length,hedge:d.hedge.length,fence:d.fence.length,trees:d.trees.length/2,areas:d.areas.length}}
+// Sutherland-Hodgman: clip a flat polygon [x,z,x,z...] to a rectangle (lakes and forests can reach many km away)
+function clipRect(p,x0,x1,z0,z1){let pts=[];for(let i=0;i<p.length;i+=2)pts.push([p[i],p[i+1]]);
+  for(const[ax,lim,keepGreater]of[[0,x0,true],[0,x1,false],[1,z0,true],[1,z1,false]]){const out=[],n=pts.length;if(!n)break;
+    for(let i=0;i<n;i++){const A=pts[i],Bp=pts[(i+1)%n],ia=keepGreater?A[ax]>=lim:A[ax]<=lim,ib=keepGreater?Bp[ax]>=lim:Bp[ax]<=lim;
+      if(ia)out.push(A);if(ia!==ib){const t=(lim-A[ax])/(Bp[ax]-A[ax]);out.push([A[0]+(Bp[0]-A[0])*t,A[1]+(Bp[1]-A[1])*t])}}pts=out}
+  const r=[];for(const q of pts)r.push(Math.round(q[0]*10)/10,Math.round(q[1]*10)/10);return r}
+// height difference across the place (m): steep valleys are wooded even when low
+function terRelief(){if(!TER)return 0;let lo=1e9,hi=-1e9;for(const v of TER.heights){if(v<lo)lo=v;if(v>hi)hi=v}return hi-lo}
 function validFlat(a,min){if(!Array.isArray(a)||a.length<min)return null;for(const v of a)if(typeof v!=='number'||!isFinite(v)||Math.abs(v)>5000)return null;return a}
 function buildWorldFromData(d,key){
   const b=Array.isArray(d.b)&&d.b.length===4&&d.b.every(v=>isFinite(v))?d.b:[-400,400,-400,400];
@@ -616,7 +627,11 @@ function buildWorldFromData(d,key){
   TER=terFrom(d.ter);
   if(TER&&d.sea&&Array.isArray(d.sea.r)){const sm=new Uint8Array(d.sea.nx*d.sea.nz);let c=0,v=0;for(const n of d.sea.r){if(v)sm.fill(1,c,c+n);c+=n;v^=1}
     const isSeaM=(x,z)=>{const i=Math.floor((x-d.sea.x0)/d.sea.s),j=Math.floor((z-d.sea.z0)/d.sea.s);return i>=0&&j>=0&&i<d.sea.nx&&j<d.sea.nz&&sm[j*d.sea.nx+i]===1};
-    for(let j=0;j<TER.nz;j++)for(let i=0;i<TER.nx;i++){const k=j*TER.nx+i;if(isSeaM(TER.x0+i*TER.s,TER.z0+j*TER.s))TER.heights[k]=Math.min(TER.heights[k],-TER.base-0.6)}}
+    const sl=-TER.base;for(let j=0;j<TER.nz;j++)for(let i=0;i<TER.nx;i++){const k=j*TER.nx+i,x=TER.x0+i*TER.s,z=TER.z0+j*TER.s,inMask=x>=d.sea.x0&&z>=d.sea.z0&&x<d.sea.x0+d.sea.nx*d.sea.s&&z<d.sea.z0+d.sea.nz*d.sea.s;
+      if(isSeaM(x,z))TER.heights[k]=sl-0.6;                                   // sea: flat at sea level, whatever the depth
+      else if(TER.heights[k]<sl+0.2)TER.heights[k]=inMask?sl+0.2:sl-0.6}}     // land the coastline says is dry (harbours, polders); outside the mask the low cells are sea
+  // no coastline here: nothing is sea, so places below sea level (Death Valley, the Dead Sea shore) stay land
+  else if(TER&&d.seaV)TER.sea=-1e9;   // seaV: built with coastline-based sea; older saved places keep the height rule
   const B=newBuilder(key,minX,maxX,minZ,maxZ);const{R,rnd}=B;
   const inB=(x,z,m=0)=>x>minX-m&&x<maxX+m&&z>minZ-m&&z<maxZ+m;
   if(!TER)B.flat(minX-160,maxX+160,minZ-160,maxZ+160,0,M.ground);
@@ -625,9 +640,10 @@ function buildWorldFromData(d,key){
   const areaGeo={},AREA={grass:[M.meadow,0.012],park:[M.meadow,0.012],wood:[M.forest,0.011],scrub:[M.meadow,0.012],water:[M.water,0.015],pitch:[M.lawn,0.013],paved:[M.walk,0.014],flower:[M.soil,0.016],land:[M.ground,0.01],sand:[M.walk,0.012],rock:[M.walk,0.012],snow:[M.walk,0.012],heath:[M.meadow,0.012],wetland:[M.forest,0.012]};
   // climate: desert, tropic, temperate or north, from latitude and land cover; tree line from latitude
   {let sandA=0,greenA=0;for(const a of(Array.isArray(d.areas)?d.areas:[])){const k=String(a[0]).split(':')[0],p=validFlat(a.slice(1),6);if(!p)continue;const ar=polyArea(p);if(k==='sand')sandA+=ar;if(k==='grass'||k==='wood'||k==='scrub'||k==='heath')greenA+=ar}
-    const tot=(maxX-minX)*(maxZ-minZ);B.zone=climate(d.lat0||0,d.lon0||0,sandA/tot,greenA/tot);B.americas=(d.lon0||0)<-30;B.treeline=treeline(d.lat0||0);B.absH=(x,z)=>hAt(x,z)+(TER?TER.base:0);
+    const tot=(maxX-minX)*(maxZ-minZ);let bA=0;for(const b of(Array.isArray(d.bld)?d.bld:[])){const p=validFlat(b.slice(1),6);if(p)bA+=polyArea(p)}B.urban=bA/tot>0.22;
+    B.zone=climate(d.lat0||0,d.lon0||0,sandA/tot,greenA/tot);B.americas=(d.lon0||0)<-30;B.treeline=treeline(d.lat0||0);B.absH=(x,z)=>hAt(x,z)+(TER?TER.base:0);
     B.snowline=isWinter(d.lat0||0)?winterSnowline(d.lat0||0):1e9;
-    if(TER){TER.zone=B.zone;TER.treeline=B.treeline;TER.snowline=B.snowline}}
+    if(TER){TER.zone=B.zone;TER.treeline=B.treeline;TER.snowline=B.snowline;TER.urban=B.urban;TER.volcanic=isVolcanicTreeless(d.lat0||0,d.lon0||0)}}
   let grassA=0,treeBudget=12000;const grassPolys=[],lowPolys=[];
   for(const a of(Array.isArray(d.areas)?d.areas:[])){
     const kind=String(a[0]).split(':')[0],leaf={n:'needle',b:'broad'}[String(a[0]).split(':')[1]],p=validFlat(a.slice(1),6);if(!p||!AREA[kind])continue;
@@ -677,11 +693,12 @@ function buildWorldFromData(d,key){
   // buildings
   const bInfo=[];
   for(const bd of(Array.isArray(d.bld)?d.bld:[])){
-    const h=clamp(+bd[0]||7,2,40),p=validFlat(bd.slice(1),6);if(!p)continue;const bb=bboxOf(p);if(!inB((bb.x0+bb.x1)/2,(bb.z0+bb.z1)/2,30))continue;
+    const h=clamp(+bd[0]||7,2,420),p=validFlat(bd.slice(1),6);if(!p)continue;const bb=bboxOf(p);if(!inB((bb.x0+bb.x1)/2,(bb.z0+bb.z1)/2,30))continue;
     let base=0;if(TER){base=1e9;for(let i=0;i<p.length;i+=2)base=Math.min(base,hAt(p[i],p[i+1]));base-=0.3}
-    const ar=polyArea(p),villa=ar<=350&&h<=10&&ar>=25,mid=!villa&&ar<=1500&&h<=20&&B.zone!=='desert'&&B.zone!=='dry';
+    const ar=polyArea(p),villa=!B.urban&&ar<=350&&h<=10&&ar>=25,mid=!villa&&ar<=1500&&h<=20&&B.zone!=='desert'&&B.zone!=='dry';
     // town houses and apartment blocks get pitched roofs: terracotta in the south, darker further north
-    if(mid){const south=Math.abs(d.lat0||0)<50;B.house(p,base,Math.max(3,h-Math.min(4,Math.sqrt(ar)*0.3)),{gable:true,wall:B.pick([0xd9cdb4,0xe6dcc8,0xc9b9a0,0xb3ada4,0xe8d5b0,0xd4a77a]),roof:south?B.pick([0xa8543a,0xb5603f,0x9a4a33]):B.pick([0x3b3e44,0x6b2f24,0x4a4644]),door:B.pick(DOOR_COLS)})}
+    if(mid){const south=Math.abs(d.lat0||0)<50&&!((d.lon0||0)>95&&(d.lat0||0)>18);   // East Asia: dark tiled roofs
+      B.house(p,base,Math.max(3,h-Math.min(4,Math.sqrt(ar)*0.3)),{gable:true,wall:B.pick([0xd9cdb4,0xe6dcc8,0xc9b9a0,0xb3ada4,0xe8d5b0,0xd4a77a]),roof:south?B.pick([0xa8543a,0xb5603f,0x9a4a33]):B.pick([0x3b3e44,0x6b2f24,0x4a4644]),door:B.pick(DOOR_COLS)})}
     else
     B.house(p,base,villa?clamp(h*0.55,2.7,5.8):h,villa?{}:{gable:false,wall:B.zone==='desert'?B.pick([0xc89f6a,0xd2b07a,0xbf8f5a,0xe0c9a0]):B.pick([0xb3ada4,0xd9cdb4,0x9c4a32,0xc9c2b6,0x8e8a84]),roof:B.zone==='desert'?0x9c7a55:0x55585e,door:ar>60?B.pick(DOOR_COLS):null});
     B.addObs({t:'p',pts:p,h,y0:base,x0:bb.x0,x1:bb.x1,z0:bb.z0,z1:bb.z1});bInfo.push({p,bb,area:polyArea(p),h});
@@ -693,8 +710,8 @@ function buildWorldFromData(d,key){
       let best=null,bd=8;for(const a of ad){if(pip(H.p,a[1],a[2])){best=a;break}const dd=Math.hypot(a[1]-gx,a[2]-gz);if(dd<bd){bd=dd;best=a}}
       if(best)H.num=best[0]}}
   // hedges, fences, walls
-  for(const[kind,list]of[['hedge',d.hedge],['fence',d.fence],['wall',d.wall]]){
-    for(const ln of(Array.isArray(list)?list:[])){const p=validFlat(ln,4);if(!p)continue;const h=kind==='hedge'?R(1.1,1.4):undefined;for(let i=0;i<p.length-2;i+=2)B.line(kind,p[i],p[i+1],p[i+2],p[i+3],h)}
+  for(const[kind,list]of[['hedge',d.hedge],['fence',d.fence],['wall',d.wall],['cwall',d.cwall]]){
+    for(const ln of(Array.isArray(list)?list:[])){const p=validFlat(ln,4);if(!p)continue;const h=kind==='hedge'?R(1.1,1.4):kind==='cwall'?9:undefined;for(let i=0;i<p.length-2;i+=2)B.line(kind==='cwall'?'wall':kind,p[i],p[i+1],p[i+2],p[i+3],h)}
   }
   // trees
   const tr=validFlat(Array.isArray(d.trees)?d.trees:[],0)||[];
@@ -703,14 +720,14 @@ function buildWorldFromData(d,key){
   // gardens and open ground that OpenStreetMap does not include
   B.treeBudget=treeBudget;
   const fg=fillGardens(B,{minX,maxX,minZ,maxZ,pip,roads:roadHW,driveRoads:driveHW,blds:bInfo,blocked:terAreas.filter(a=>a.kind!=='land'),isSea:(x,z)=>!!TER&&hAt(x,z)<TER.sea,
-    woodland:B.zone==='tropic'?'jungle':B.zone==='north'||B.zone==='arctic'||(B.zone==='temperate'&&TER&&TER.base>700)?'forest':null});
+    woodland:B.urban||isVolcanicTreeless(d.lat0||0,d.lon0||0)?null:B.zone==='tropic'?'jungle':B.zone==='north'||B.zone==='arctic'||(B.zone==='temperate'&&TER&&(TER.base>700||terRelief()>250))?'forest':null});
   // tall grass in green areas and gardens, sparser the more there is (about 90 000 clumps)
   const sp=clamp(Math.sqrt((grassA+fg.plotA+fg.fieldA*0.8)/200000),0.7,2.0);
   for(const g of grassPolys)B.regions.push({x0:Math.max(g.bb.x0,minX),x1:Math.min(g.bb.x1,maxX),z0:Math.max(g.bb.z0,minZ),z1:Math.min(g.bb.z1,maxZ),poly:g.p,s:sp,h0:0.7,h1:1.4,hue:0.21});
   for(const g of fg.plots)B.regions.push({x0:Math.max(g.bb.x0,minX),x1:Math.min(g.bb.x1,maxX),z0:Math.max(g.bb.z0,minZ),z1:Math.min(g.bb.z1,maxZ),poly:g.poly,s:sp,h0:0.7,h1:1.3,hue:0.23});
   for(const g of lowPolys)B.regions.push({x0:Math.max(g.bb.x0,minX),x1:Math.min(g.bb.x1,maxX),z0:Math.max(g.bb.z0,minZ),z1:Math.min(g.bb.z1,maxZ),poly:g.p,s:sp,h0:g.h0,h1:g.h1,hue:0.2});
   // open land: tall grass, but none in the desert and only low fell grass above the tree line
-  for(const g of fg.fields){if(B.zone==='desert')continue;if(B.zone==='dry'){B.regions.push({...g,s:sp*1.3,h0:0.35,h1:0.75,hue:0.13});continue}const ah=B.absH((g.x0+g.x1)/2,(g.z0+g.z1)/2);
+  for(const g of fg.fields){if(B.zone==='desert'||B.urban)continue;if(B.zone==='dry'){B.regions.push({...g,s:sp*1.3,h0:0.35,h1:0.75,hue:0.13});continue}const ah=B.absH((g.x0+g.x1)/2,(g.z0+g.z1)/2);
     if(ah>B.treeline+600)continue;const fell=ah>B.treeline;B.regions.push({...g,s:sp*1.15,h0:fell?0.2:0.65,h1:fell?0.45:1.3,hue:0.19})}
   // quick race: rings on the streets
   let route=[],start,pool=[];
@@ -1916,7 +1933,7 @@ if(import.meta.env.DEV)window.__hk={P,get W(){return W},get state(){return state
 if(import.meta.env.DEV)window.__hkTour=async(q,half=450)=>{
   const hits=await Places.searchPlace(q);if(!hits.length)return{q,error:'not found'};const h=hits[0];
   const{txt,bounds}=await Places.fetchOSM(h.lat,h.lon,half,()=>{});const osm=parseOSM(txt);osm.bounds=bounds;
-  const d=osmToWorld(osm,h.short.slice(0,40));try{d.ter=await Places.fetchTerrain(d.lat0,d.lon0,d.b[0]-170,d.b[1]+170,d.b[2]-170,d.b[3]+170);d.v=2}catch(e){}
+  const d=osmToWorld(osm,h.short.slice(0,40));if(import.meta.env.DEV){window.__lastOsm=osm;window.__lastD=d}try{d.ter=await Places.fetchTerrain(d.lat0,d.lon0,d.b[0]-170,d.b[1]+170,d.b[2]-170,d.b[3]+170);d.v=2}catch(e){}
   buildWorldFromData(d,'tour:'+q);placePlayer();
   const sp={};for(const t of W.trees)sp[SPECIES[t.sp].name]=(sp[SPECIES[t.sp].name]||0)+1;
   let lo=1e9,hi=-1e9;if(TER)for(const v of TER.heights){lo=Math.min(lo,v);hi=Math.max(hi,v)}
