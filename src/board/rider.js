@@ -1,0 +1,168 @@
+// The rider: a small skeleton standing sideways (left foot forward, like on a
+// snowboard or skateboard). Legs are solved with two-bone IK so the feet stay
+// planted while the hips move. Everything lives in board space: +z is forward.
+//
+// Rider frame: forward +z (toes), left +x. The root is turned -90° so the
+// rider's left points along the board's direction and the toes face board-left.
+//
+// Motion is driven by damped springs (no idle sway), so the rider reacts to the
+// board — crouching into landings, leading turns with the shoulders, pumping
+// weight forward and back — and stands still and tight when riding straight.
+import * as THREE from 'three';
+
+const L1 = 0.45, L2 = 0.45;          // thigh, shin
+const FOOT_X = 0.31, DECK_Y = 0.07;  // foot positions on the deck
+const GROUND_Y = -0.38;              // ground level below the deck
+
+// critically damped-ish spring towards a target
+function spring(st, key, target, w, z, dt) {
+  const v = key + 'V', vel = st[v] || 0;
+  st[v] = vel + ((target - st[key]) * w * w - 2 * z * w * vel) * dt;
+  st[key] += st[v] * dt;
+}
+const smooth = (u) => u * u * (3 - 2 * u);
+
+export function createRider(mats) {
+  const { suit, skin, helm, visor, shoe } = mats;
+  const root = new THREE.Group(); root.rotation.y = -Math.PI / 2;
+  const box = (w, h, d, m, y, parent, x = 0, z = 0) => {
+    const g = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); g.position.set(x, y, z); g.castShadow = true; parent.add(g); return g;
+  };
+  const grp = (parent, x, y, z) => { const g = new THREE.Group(); g.position.set(x, y, z); parent.add(g); return g; };
+
+  const hips = grp(root, 0, 0.95, 0);
+  box(0.36, 0.2, 0.22, suit, 0, hips);
+  const spine = grp(hips, 0, 0.08, 0);          // lower back
+  box(0.38, 0.24, 0.22, suit, 0.12, spine);
+  const chest = grp(spine, 0, 0.24, 0);         // upper back and shoulders
+  box(0.44, 0.3, 0.26, suit, 0.13, chest);
+  const neck = grp(chest, 0, 0.32, 0);
+  const head = grp(neck, 0, 0.12, 0);
+  const hm = new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 10), skin); hm.castShadow = true; head.add(hm);
+  const hel = new THREE.Mesh(new THREE.SphereGeometry(0.215, 14, 10, 0, Math.PI * 2, 0, Math.PI / 1.8), helm); hel.position.y = 0.02; hel.castShadow = true; head.add(hel);
+  box(0.28, 0.08, 0.06, visor, 0, head, 0, 0.18);
+  const arm = (side) => {
+    const sh = grp(chest, side * 0.26, 0.24, 0); sh.rotation.order = 'ZXY';
+    box(0.11, 0.3, 0.11, suit, -0.15, sh);
+    const el = grp(sh, 0, -0.3, 0);
+    box(0.1, 0.27, 0.1, suit, -0.135, el);
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), skin); hand.position.y = -0.3; el.add(hand);
+    return { sh, el, hand };
+  };
+  const armL = arm(1), armR = arm(-1);
+  const leg = (side) => {
+    const th = grp(hips, side * 0.11, -0.06, 0); th.rotation.order = 'ZXY';
+    box(0.15, L1, 0.15, suit, -L1 / 2, th);
+    const kn = grp(th, 0, -L1, 0);
+    box(0.13, L2, 0.13, suit, -L2 / 2, kn);
+    const ft = grp(kn, 0, -L2, 0); ft.rotation.order = 'ZXY';
+    box(0.12, 0.08, 0.28, shoe, -0.02, ft, 0, 0.05);
+    return { th, kn, ft };
+  };
+  const legL = leg(1), legR = leg(-1);
+
+  const _h = new THREE.Vector3(), _w = new THREE.Vector3(), _m = new THREE.Matrix4();
+
+  // two-bone IK in the leg's plane; the knee points forward (+z, toe side)
+  function solveLeg(lg, foot, footYaw = 0) {
+    hips.updateMatrix();
+    _h.copy(lg.th.position).applyMatrix4(hips.matrix);
+    // target in hip space (undo the hips' own rotation)
+    _m.copy(hips.matrix).invert();
+    const t = foot.clone().applyMatrix4(_m), hp = lg.th.position;
+    const dx = t.x - hp.x, dy = t.y - hp.y, dz = t.z - hp.z;
+    const roll = Math.atan2(dx, -dy);
+    const dl = Math.hypot(dx, dy), d = Math.min(L1 + L2 - 1e-3, Math.hypot(dl, dz));
+    const a = Math.acos(Math.min(1, Math.max(-1, (L1 * L1 + d * d - L2 * L2) / (2 * L1 * d))));
+    const k = Math.acos(Math.min(1, Math.max(-1, (L1 * L1 + L2 * L2 - d * d) / (2 * L1 * L2))));
+    const th1 = Math.atan2(dz, dl) + a, bend = Math.PI - k;
+    lg.th.rotation.set(-th1, 0, roll);
+    lg.kn.rotation.x = bend;
+    lg.ft.rotation.set(th1 - bend - hips.rotation.x, footYaw, -roll);
+  }
+
+  const S = { crouch: 0.3, shift: 0, lean: 0, twist: 0, armLag: 0, look: 0 };
+  const fL = new THREE.Vector3(), fR = new THREE.Vector3();
+  let lastVy = 0;
+
+  /**
+   * st: {sp, thr, brake, lean (rad, + = toward the toes), yaw (rad/s), vy, air, landed, kick (phase 0..1 or -1), dt}
+   * Returns the inner hand's world position and how far the rider reaches.
+   */
+  function update(st) {
+    const dt = Math.min(st.dt, 0.05);
+    const toe = Math.max(0, st.lean), heel = Math.max(0, -st.lean);
+
+    // knees absorb vertical jolts: a sudden change in vertical speed compresses the legs
+    const jolt = (st.vy - lastVy) / Math.max(dt, 1e-3); lastVy = st.vy;
+    let crouch = 0.25 + 0.3 * Math.min(1, st.sp / 30) + toe * 0.25 + heel * 0.35;
+    if (st.air) crouch = 0.5;
+    if (!st.air && jolt > 8) S.crouchV = (S.crouchV || 0) + Math.min(3, jolt * 0.02);
+    if (st.landed > 1) S.crouchV = (S.crouchV || 0) + Math.min(4, st.landed * 0.45);
+    const kicking = st.kick >= 0;
+    let shift = st.brake ? -0.8 : st.thr > 0 ? 0.6 * st.thr : 0;
+    let twist = st.yaw * 0.18;                    // shoulders lead the turn
+    if (kicking) {
+      // push: sink onto the front leg, open the shoulders toward the direction of travel
+      const p = st.kick, dip = Math.sin(Math.min(1, p / 0.7) * Math.PI);
+      crouch = 0.42 + 0.25 * dip; shift = 0.9; twist = 0.9;
+    }
+    spring(S, 'crouch', Math.min(0.85, crouch), 16, 0.55, dt);
+    spring(S, 'shift', shift, 11, 0.8, dt);
+    spring(S, 'lean', st.lean, 12, 0.9, dt);
+    spring(S, 'twist', Math.max(-0.6, Math.min(1.1, twist)), 10, 0.75, dt);
+    spring(S, 'armLag', (st.yaw || 0) * 0.25 + S.shift * 0.2, 7, 0.45, dt);
+    const c = Math.max(0, Math.min(0.85, S.crouch));
+
+    // hips: down when crouching, over the front foot when pumping, toward toes/heels in a carve
+    hips.position.set(S.shift * 0.14, 0.97 - c * 0.36, toe * 0.18 - heel * 0.26 + (kicking ? 0.06 : 0));
+    hips.rotation.set(0.05 + c * 0.15, S.shift * 0.12 + S.twist * 0.25, 0);
+    // back bends forward with the crouch; chest counter-rotates against the hips
+    spine.rotation.set(0.15 + c * 0.25 + toe * 0.2 - heel * 0.08, S.twist * 0.35, -S.shift * 0.06);
+    chest.rotation.set(0.08 + c * 0.15 + toe * 0.15, S.twist * 0.45, -S.lean * 0.15);
+    neck.rotation.set(-0.15 - c * 0.35, 0.95 - S.twist * 0.8, S.lean * 0.15);  // eyes on the line ahead
+    head.rotation.set(0, 0.2, 0);
+
+    // feet: the front foot stays planted; the back foot can push
+    fL.set(FOOT_X, DECK_Y, 0.02);
+    fR.set(-FOOT_X, DECK_Y, 0.02);
+    let yawL = 0, yawR = 0;
+    if (kicking) {
+      const p = st.kick;
+      yawL = 0.9;                                        // front foot turns toward the nose, like a skater
+      if (p < 0.2) {                                     // lift the back foot and bring it forward
+        const u = smooth(p / 0.2);
+        fR.set(-FOOT_X + u * 0.45, DECK_Y + Math.sin(u * Math.PI) * 0.18 + (GROUND_Y - DECK_Y) * u, 0.02 + u * 0.28);
+      } else if (p < 0.62) {                             // plant next to the front foot and push far back
+        const u = (p - 0.2) / 0.42, e = 1 - Math.pow(1 - u, 2.2);
+        fR.set(0.14 - e * 1.15, GROUND_Y, 0.3);
+      } else {                                           // swing back up onto the deck
+        const u = smooth((p - 0.62) / 0.38);
+        fR.set(-1.01 + u * (1.01 - FOOT_X), GROUND_Y + (DECK_Y - GROUND_Y) * u + Math.sin(u * Math.PI) * 0.22, 0.3 - u * 0.28);
+      }
+    }
+    solveLeg(legL, fL, yawL); solveLeg(legR, fR, yawR);
+
+    // arms: out for balance, lagging behind the body; in a deep carve the inner hand reaches for the ground
+    const lag = S.armLag;
+    armL.sh.rotation.set(-0.25 - toe * 1.5 + heel * 0.25 - lag * 0.4, 0, 0.62 + toe * 0.25 + heel * 0.45 + c * 0.2);
+    armL.el.rotation.set(-0.45 + toe * 0.35, 0, 0);
+    armR.sh.rotation.set(-0.15 + heel * 1.3 - toe * 0.2 + lag * 0.4, 0, -0.62 - heel * 0.35 - toe * 0.35 - c * 0.2);
+    armR.el.rotation.set(-0.45 + heel * 0.25, 0, 0);
+    if (st.air) { armL.sh.rotation.z += 0.55; armR.sh.rotation.z -= 0.55; armL.el.rotation.x -= 0.3; armR.el.rotation.x -= 0.3; }
+    if (kicking) {
+      // counter-swing: the back arm swings forward while the pushing foot goes back
+      const p = st.kick, sw = p < 0.2 ? -0.3 * smooth(p / 0.2) : p < 0.62 ? -0.3 + 1.6 * ((p - 0.2) / 0.42) : 1.3 * (1 - smooth((p - 0.62) / 0.38));
+      armR.sh.rotation.x = -0.2 - sw * 1.1; armR.sh.rotation.z = -0.35;
+      armL.sh.rotation.x = 0.1 + sw * 0.9; armL.sh.rotation.z = 0.45;
+      armR.el.rotation.x = -0.7; armL.el.rotation.x = -0.6;
+    }
+
+    const hand = toe > heel ? armL.hand : armR.hand;
+    root.updateMatrixWorld(true);
+    hand.getWorldPosition(_w);
+    return { hand: _w, reach: Math.max(toe, heel) };
+  }
+
+  return { root, update };
+}

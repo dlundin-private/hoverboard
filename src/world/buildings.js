@@ -1,11 +1,11 @@
-// Hus som ser ut som hus: väggar efter grundplanen, sadeltak med takfot och
-// skorsten på villor, platt tak med kant på större byggnader, dörr mot gatan.
-// Fönster ritas i skuggaren (facadeMaterial) utifrån attributen aBase/aTop/aKind,
-// så inga bildtexturer behövs.
+// Houses that look like houses: walls following the footprint, gable roof with eaves and
+// chimney on detached houses, flat roof with a parapet on larger buildings, door facing the street.
+// Windows are drawn in the shader (facadeMaterial) from the attributes aBase/aTop/aKind,
+// so no image textures are needed.
 import * as THREE from 'three';
 
 const PITCH = Math.tan((32 * Math.PI) / 180);
-const OVER = 0.4; // takfot
+const OVER = 0.4; // eaves
 
 /**
  * houses: [{p:[x0,z0,...], base, wallH, gable:boolean, wall:hex, roof:hex, door:hex, seed}]
@@ -24,13 +24,13 @@ export function buildHouses(houses, opts) {
 
   for (const H of houses) {
     let p = H.p; const m = p.length / 2; if (m < 3) continue;
-    // moturs sett ovanifrån (x österut, z söderut) ger utåtriktade normaler med vår ordning
+    // counterclockwise seen from above (x east, z south) gives outward normals with our ordering
     let s = 0; for (let i = 0; i < m; i++) { const j = (i + 1) % m; s += p[i * 2] * p[j * 2 + 1] - p[j * 2] * p[i * 2 + 1]; }
     if (s < 0) { const q = []; for (let i = m - 1; i >= 0; i--) q.push(p[i * 2], p[i * 2 + 1]); p = q; }
     base = H.base; const wallTop = H.base + H.wallH; top = wallTop;
     const wallC = new THREE.Color(H.wall), roofC = new THREE.Color(H.roof);
 
-    // husets riktning och omskrivna rektangel
+    // the house's orientation and bounding rectangle
     let best = 0, ang = 0, gx = 0, gz = 0;
     for (let i = 0; i < m; i++) {
       const j = (i + 1) % m, L = Math.hypot(p[j * 2] - p[i * 2], p[j * 2 + 1] - p[i * 2 + 1]);
@@ -49,7 +49,7 @@ export function buildHouses(houses, opts) {
     const fill = area / Math.max(1, (u1 - u0) * (v1 - v0));
     const gable = H.gable && fill > 0.72;
 
-    // väggar
+    // walls
     kind = 0;
     for (let i = 0; i < m; i++) {
       const j = (i + 1) % m, ax = p[i * 2], az = p[i * 2 + 1], bx = p[j * 2], bz = p[j * 2 + 1];
@@ -57,7 +57,7 @@ export function buildHouses(houses, opts) {
     }
 
     if (gable) {
-      // sadeltak: ryggen längs u om huset är längst i u, annars längs v
+      // gable roof: ridge along u if the house is longest in u, otherwise along v
       const alongU = (u1 - u0) >= (v1 - v0);
       const half = alongU ? (v1 - v0) / 2 : (u1 - u0) / 2;
       const rh = Math.min(3.8, Math.max(1.2, half * PITCH)), ridge = wallTop + rh, eave = wallTop - OVER * PITCH;
@@ -78,7 +78,7 @@ export function buildHouses(houses, opts) {
         tri(W(u0, v0, wallTop), W(uc, v0, ridge), W(u1, v0, wallTop), wallC);
         tri(W(u1, v1, wallTop), W(uc, v1, ridge), W(u0, v1, wallTop), wallC);
       }
-      // skorsten
+      // chimney
       if (rnd() < 0.7) {
         kind = 2;
         const cu = alongU ? u0 + (u1 - u0) * (0.25 + rnd() * 0.5) : uc + (rnd() - 0.5) * 1.2;
@@ -92,18 +92,18 @@ export function buildHouses(houses, opts) {
         quad(P(-r, -r, yt), P(-r, r, yt), P(r, r, yt), P(r, -r, yt), cc.clone().multiplyScalar(0.6));
       }
     } else {
-      // platt tak (kanten mörkas i skuggaren)
+      // flat roof (the edge is darkened in the shader)
       kind = 1;
       const cont = []; for (let i = 0; i < m; i++) cont.push(new THREE.Vector2(p[i * 2], p[i * 2 + 1]));
       for (const t of THREE.ShapeUtils.triangulateShape(cont, [])) {
         const A = [p[t[0] * 2], wallTop, p[t[0] * 2 + 1]], Bv = [p[t[1] * 2], wallTop, p[t[1] * 2 + 1]], Cv = [p[t[2] * 2], wallTop, p[t[2] * 2 + 1]];
-        // se till att normalen pekar uppåt
+        // make sure the normal points up
         e1.set(Bv[0] - A[0], 0, Bv[2] - A[2]); e2.set(Cv[0] - A[0], 0, Cv[2] - A[2]);
         if (e1.z * e2.x - e1.x * e2.z > 0) tri(A, Bv, Cv, roofC); else tri(A, Cv, Bv, roofC);
       }
     }
 
-    // dörr på den vägg som vetter mot närmaste gata
+    // door on the wall that faces the nearest street
     if (H.door != null && m <= 12) {
       const rn = opts.roadNear && opts.roadNear(gx, gz);
       let bi = -1, bd = 1e9;
@@ -115,11 +115,11 @@ export function buildHouses(houses, opts) {
       }
       if (bi >= 0) {
         const j = (bi + 1) % m, ax = p[bi * 2], az = p[bi * 2 + 1], bx = p[j * 2], bz = p[j * 2 + 1], L = Math.hypot(bx - ax, bz - az);
-        const tx = (bx - ax) / L, tz = (bz - az) / L, nx = tz, nz = -tx; // utåt (moturs ordning)
+        const tx = (bx - ax) / L, tz = (bz - az) / L, nx = tz, nz = -tx; // outward (counterclockwise order)
         const mx = (ax + bx) / 2 + nx * 0.05, mz = (az + bz) / 2 + nz * 0.05, gy = opts.hAt ? Math.max(base + 0.3, opts.hAt(mx, mz)) : base + 0.3;
         kind = 2; const dc = new THREE.Color(H.door), w = 0.5;
         quad([mx - tx * w, gy, mz - tz * w], [mx - tx * w, gy + 2.1, mz - tz * w], [mx + tx * w, gy + 2.1, mz + tz * w], [mx + tx * w, gy, mz + tz * w], dc);
-        // trappsteg
+        // step
         const sc = new THREE.Color(0x9c958b), so = 0.55;
         quad([mx - tx * 0.75, gy + 0.12, mz - tz * 0.75], [mx - tx * 0.75 + nx * so, gy + 0.12, mz - tz * 0.75 + nz * so], [mx + tx * 0.75 + nx * so, gy + 0.12, mz + tz * 0.75 + nz * so], [mx + tx * 0.75, gy + 0.12, mz + tz * 0.75], sc);
       }
@@ -136,7 +136,7 @@ export function buildHouses(houses, opts) {
   return g;
 }
 
-/** Material för husen: väggfärg per hörn, fönster per våning, mörk kant på platta tak. */
+/** Material for the houses: wall color per vertex, windows per floor, dark edge on flat roofs. */
 export function facadeMaterial() {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
@@ -149,7 +149,7 @@ export function facadeMaterial() {
 {
   if(vK<0.5 && abs(vFN.y)<0.35){
     float h=vFW.y-vB-0.3;
-    // platta tak: mörkare kant upptill
+    // flat roofs: darker parapet band at the top
     if(vT>vB+7.5 && vFW.y>vT-0.55) diffuseColor.rgb*=0.72;
     else if(vFW.y<vT-0.35 && h>0.6){
       vec2 t=normalize(vec2(-vFN.z,vFN.x));
@@ -164,7 +164,7 @@ export function facadeMaterial() {
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.93,0.92,0.88),frame);
       diffuseColor.rgb=mix(diffuseColor.rgb,sky,glass*(1.0-bar*0.85));
     }
-    // sockel
+    // plinth
     if(h<0.25) diffuseColor.rgb*=0.6;
   }
 }`);

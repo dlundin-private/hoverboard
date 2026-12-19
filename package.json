@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "node scripts/licenses.mjs && tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "licenses": "node scripts/licenses.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

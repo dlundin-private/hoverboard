@@ -1,10 +1,10 @@
-// Riktiga platser: sök (Nominatim), kartdata (Overpass) och höjd (AWS Terrarium-rutor).
-// Följer användarvillkoren: en fråga i taget, bara när spelaren ber om det, och
-// webbläsaren skickar sidans adress som Referer. Resultatet sparas lokalt så att
-// samma plats inte hämtas igen.
+// Real places: search (Nominatim), map data (Overpass) and elevation (AWS Terrarium tiles).
+// Follows the terms of use: one request at a time, only when the player asks for it, and
+// the browser sends the page address as Referer. The result is stored locally so that
+// the same place is not fetched again.
 
 const NOMINATIM = 'https://nominatim.openstreetmap.org/search';
-// Huvudservern först (svarar snabbt med 502 när den är full), sedan speglar.
+// The main server first (answers quickly with 502 when it is full), then mirrors.
 const OVERPASS = [
   'https://overpass-api.de/api/interpreter',
   'https://z.overpass-api.de/api/interpreter',
@@ -14,7 +14,7 @@ const OVERPASS = [
 ];
 const TERRARIUM = (z, x, y) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
 
-/** Söker platser. Returnerar [{name, lat, lon}] */
+/** Searches for places. Returns [{name, lat, lon}] */
 export async function searchPlace(q) {
   const u = `${NOMINATIM}?format=jsonv2&limit=6&accept-language=sv&q=${encodeURIComponent(q)}`;
   const r = await fetch(u);
@@ -23,12 +23,12 @@ export async function searchPlace(q) {
   return a.map((p) => ({ name: p.display_name, short: p.name || p.display_name.split(',')[0], lat: +p.lat, lon: +p.lon }));
 }
 
-/** Meter per grad för en latitud (samma som osmToWorld). */
+/** Meters per degree for a latitude (same as osmToWorld). */
 export function metersPerDeg(lat0) {
   return { kx: Math.cos((lat0 * Math.PI) / 180) * 111320, kz: 110540 };
 }
 
-/** Hämtar OSM-data (XML) för en ruta runt lat/lon, half = halva sidan i meter. */
+/** Fetches OSM data (XML) for a square around lat/lon, half = half the side in meters. */
 export async function fetchOSM(lat, lon, half, onStatus) {
   const { kx, kz } = metersPerDeg(lat);
   const s = lat - half / kz, n = lat + half / kz, w = lon - half / kx, e = lon + half / kx;
@@ -51,7 +51,7 @@ export async function fetchOSM(lat, lon, half, onStatus) {
 );
 (._;>;);
 out body;`;
-  // Servrarna är ofta fulla: prova alla, vänta sedan allt längre (2, 4, 8, 16 s) och försök igen.
+  // The servers are often full: try them all, then wait longer and longer (2, 4, 8, 16 s) and try again.
   let last = null;
   for (let round = 0; round < 4; round++) {
     if (round) {
@@ -74,7 +74,7 @@ out body;`;
   throw last || new Error('Kartan kunde inte hämtas');
 }
 
-// ---------- höjd
+// ---------- elevation
 
 const tileCache = new Map();
 async function tile(z, x, y) {
@@ -95,8 +95,8 @@ async function tile(z, x, y) {
 }
 
 /**
- * Höjdrutnät i spelets meter runt lat0/lon0.
- * Returnerar {s, x0, z0, nx, nz, h: number[] (decimeter, relativt mitten)}.
+ * Height grid in game meters around lat0/lon0.
+ * Returns {s, x0, z0, nx, nz, h: number[] (decimeters, relative to the center)}.
  */
 export async function fetchTerrain(lat0, lon0, minX, maxX, minZ, maxZ, step = 5, zoom = 14) {
   const { kx, kz } = metersPerDeg(lat0);
@@ -104,7 +104,7 @@ export async function fetchTerrain(lat0, lon0, minX, maxX, minZ, maxZ, step = 5,
   const N = 256 * 2 ** zoom;
   const px = (lon) => ((lon + 180) / 360) * N;
   const py = (lat) => { const f = (lat * Math.PI) / 180; return ((1 - Math.log(Math.tan(f) + 1 / Math.cos(f)) / Math.PI) / 2) * N; };
-  // vilka rutor behövs
+  // which tiles are needed
   const need = new Set();
   const corners = [[minX, minZ], [maxX, minZ], [minX, maxZ], [maxX, maxZ]];
   let tx0 = 1e9, tx1 = -1e9, ty0 = 1e9, ty1 = -1e9;
@@ -117,7 +117,7 @@ export async function fetchTerrain(lat0, lon0, minX, maxX, minZ, maxZ, step = 5,
   const tiles = new Map();
   await Promise.all([...need].map(async (k) => {
     const [tx, ty] = k.split(',').map(Number);
-    try { tiles.set(k, await tile(zoom, tx, ty)); } catch { /* utanför täckning: platt */ }
+    try { tiles.set(k, await tile(zoom, tx, ty)); } catch { /* outside coverage: flat */ }
   }));
   const sample = (fx, fy) => {
     const tx = Math.floor(fx / 256), ty = Math.floor(fy / 256), t = tiles.get(tx + ',' + ty);
@@ -133,10 +133,10 @@ export async function fetchTerrain(lat0, lon0, minX, maxX, minZ, maxZ, step = 5,
   let h = new Float32Array(nx * nz);
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
     const x = minX + i * step, z = minZ + j * step;
-    // havsdjup räknas inte: havet ligger vid havsytan
+    // sea depth does not count: the sea lies at sea level
     h[j * nx + i] = Math.max(-0.5, bil(px(lon0 + x / kx), py(lat0 - z / kz)));
   }
-  // jämna ut rutornas trappsteg (två varv 3×3)
+  // smooth out the tiles' stair steps (two passes of 3×3)
   for (let pass = 0; pass < 2; pass++) {
     const o = new Float32Array(h.length);
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
@@ -149,6 +149,6 @@ export async function fetchTerrain(lat0, lon0, minX, maxX, minZ, maxZ, step = 5,
     h = o;
   }
   const mid = h[Math.floor(nz / 2) * nx + Math.floor(nx / 2)];
-  // o = mittens höjd över havet (dm), så att havsytan kan hittas igen
+  // o = the center's height above sea level (dm), so that sea level can be found again
   return { s: step, x0: minX, z0: minZ, nx, nz, o: Math.round(mid * 10), h: Array.from(h, (v) => Math.round((v - mid) * 10)) };
 }

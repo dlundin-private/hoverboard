@@ -1,21 +1,24 @@
-// Rapier-fysik: brädan är en riktig kropp som bärs av fyra svävfjädrar,
-// hinder är fasta kroppar och det man skär av blir lösa kroppar.
+// Rapier physics: the board is a real body carried by four hover springs,
+// obstacles are fixed bodies and whatever gets cut off becomes loose bodies.
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 
 export const GRAVITY = 9.81;
-export const MASS = 85;          // åkare + bräda, kg
-export const HOVER = 0.42;       // svävhöjd vid vila, m
-export const JUMP_V = 5.6;       // uppåtfart vid hopp, m/s (topp ca 1,6 m)
-export const DRAG = 0.45;        // luftmotstånd för en åkare, F = ½·ρ·CdA·v² ≈ 0,45·v²
-const ROLL = 0.04;               // svävfriktion (linjär), 1/s: en svävbräda glider långt
-const ACC = 17;                  // motorns acceleration från stillastående, m/s²
-const GRIP = 5;                  // sidogrepp på marken, 1/s
-const SPRING_HZ = 3.2, SPRING_ZETA = 0.55;
+export const MASS = 85;          // rider + board, kg
+export const HOVER = 0.42;       // hover height at rest, m
+export const JUMP_V = 5.6;       // upward speed when jumping, m/s (peak about 1.6 m)
+export const DRAG = 0.45;        // air drag for a rider, F = ½·ρ·CdA·v² ≈ 0.45·v²
+const ROLL = 0.04;               // hover friction (linear), 1/s: a hoverboard glides far
+export const KICK_V = 4;          // below this the rider kicks the board into motion
+const A_LAT = 11;                // maximum lateral acceleration in a carve, m/s²
+const ACC = 17;                  // motor acceleration from standstill, m/s²
+const GRIP = 5;                  // lateral grip on the ground, 1/s
+// stiff, critically damped hover springs: a tight, modern board, not a rowing boat
+const SPRING_HZ = 5.5, SPRING_ZETA = 1.05;
 const RAY_LEN = 1.6;
-const RAY_UP = 0.6;              // strålarna börjar så här högt över brädan, så att de ser en ramp även när kanten nuddar den
+const RAY_UP = 0.6;              // the rays start this high above the board, so they see a ramp even when the edge touches it
 
-// kollisionsgrupper: medlemskap i övre 16 bitar, filter i nedre
+// collision groups: membership in the upper 16 bits, filter in the lower
 const G_WORLD = 0x0001, G_BOARD = 0x0002, G_DEBRIS = 0x0004;
 const grp = (member, filter) => (member << 16) | filter;
 const GROUP_WORLD = grp(G_WORLD, 0xffff);
@@ -43,11 +46,11 @@ const _a = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 const v3 = (v) => ({ x: v.x, y: v.y, z: v.z });
 
-// ---------- värld
+// ---------- world
 
 /**
- * Bygger fysikvärlden för en spelvärld.
- * terrain (valfri): {nx, nz, minX, maxX, minZ, maxZ, heights: Float32Array (radvis i z, nx·nz)}
+ * Builds the physics world for a game world.
+ * terrain (optional): {nx, nz, minX, maxX, minZ, maxZ, heights: Float32Array (row by row in z, nx·nz)}
  */
 export function buildPhysics(W, terrain) {
   if (S.world) S.world.free();
@@ -57,10 +60,10 @@ export function buildPhysics(W, terrain) {
   const world = new RAPIER.World({ x: 0, y: -GRAVITY, z: 0 });
   S.world = world;
 
-  // mark
+  // ground
   if (terrain) {
-    // Rapier-heightfield: (nrows+1)×(ncols+1) höjder lagrade kolumnvis,
-    // rader längs z och kolumner längs x: index = i·(nrows+1) + j
+    // Rapier heightfield: (nrows+1)×(ncols+1) heights stored column by column,
+    // rows along z and columns along x: index = i·(nrows+1) + j
     const nrows = terrain.nz - 1, ncols = terrain.nx - 1;
     const h = new Float32Array(terrain.nx * terrain.nz);
     for (let i = 0; i < terrain.nx; i++) for (let j = 0; j < terrain.nz; j++) h[i * terrain.nz + j] = terrain.heights[j * terrain.nx + i];
@@ -73,7 +76,7 @@ export function buildPhysics(W, terrain) {
     world.createCollider(RAPIER.ColliderDesc.cuboid(4000, 1, 4000).setTranslation(0, -1, 0).setFriction(0.6).setCollisionGroups(GROUP_WORLD));
   }
 
-  // kanter runt världen
+  // walls around the world
   const m = 9, x0 = W.minX - m, x1 = W.maxX + m, z0 = W.minZ - m, z1 = W.maxZ + m;
   const wall = (cx, cz, hx, hz) => world.createCollider(RAPIER.ColliderDesc.cuboid(hx, 40, hz).setTranslation(cx, 0, cz).setCollisionGroups(GROUP_WORLD).setFriction(0.1));
   wall(x0 - 1, (z0 + z1) / 2, 1, (z1 - z0) / 2 + 2); wall(x1 + 1, (z0 + z1) / 2, 1, (z1 - z0) / 2 + 2);
@@ -81,7 +84,7 @@ export function buildPhysics(W, terrain) {
 
   for (const o of W.obs) addObstacle(o, W);
 
-  // brädan
+  // the board
   const bd = RAPIER.RigidBodyDesc.dynamic().setCcdEnabled(true).setAngularDamping(0.8).setCanSleep(false);
   S.body = world.createRigidBody(bd);
   S.col = null; S.shape = null;
@@ -112,14 +115,14 @@ function addObstacle(o, W) {
   }
   if (!desc) return;
   desc.setFriction(0.1).setRestitution(0.3).setCollisionGroups(GROUP_WORLD);
-  // häckar och buskar är mjuka: de studsar inte tillbaka
+  // hedges and bushes are soft: they do not bounce back
   if (o.kind === 'hedge' || o.kind === 'bush') desc.setRestitution(0).setFriction(0.4);
   if (o.t === 'r') desc.setRestitution(0).setFriction(0.15);
   o._col = S.world.createCollider(desc);
   if (o.kind) S.cutMap.set(o._col.handle, o);
 }
 
-// stående prisma av en polygon [x0,z0,x1,z1,...] som triangelnät
+// upright prism from a polygon [x0,z0,x1,z1,...] as a triangle mesh
 function prismCollider(pts, yb, yt) {
   const n = pts.length / 2; if (n < 3) return null;
   const verts = new Float32Array(n * 2 * 3), idx = [];
@@ -133,20 +136,20 @@ function prismCollider(pts, yb, yt) {
   return RAPIER.ColliderDesc.trimesh(verts, new Uint32Array(idx));
 }
 
-/** Markhöjd enligt fysiken (för tester). */
+/** Ground height according to the physics (for tests). */
 export function groundAt(x, z) {
   const hit = S.world.castRay(new RAPIER.Ray({ x, y: 500, z }, { x: 0, y: -1, z: 0 }), 1000, true, undefined, G_WORLD << 16 | G_WORLD);
   return hit ? 500 - hit.timeOfImpact : null;
 }
 
-/** Tar bort ett skuret hinder ur fysiken. */
+/** Removes a cut obstacle from the physics. */
 export function removeObstacle(o) {
   if (o._col && S.world) { S.cutMap.delete(o._col.handle); S.world.removeCollider(o._col, true); o._col = null; }
 }
 
-// ---------- brädan
+// ---------- the board
 
-/** Ställer brädan på plats, med form {hw, hl}. gy = markhöjd. */
+/** Places the board, with shape {hw, hl}. gy = ground height. */
 export function placeBoard(x, z, h, shape, gy = 0) {
   const b = S.body;
   if (S.shape !== shape) {
@@ -166,14 +169,14 @@ export function placeBoard(x, z, h, shape, gy = 0) {
   S.wasGrounded = true; S.gy = gy;
 }
 
-/** Sätter brädans fart i sidled (x, z) men behåller den lodräta. */
+/** Sets the board's horizontal velocity (x, z) but keeps the vertical one. */
 export function setPlanarVel(vx, vz) {
   const v = S.body.linvel(); S.body.setLinvel({ x: vx, y: v.y, z: vz }, true);
 }
 
 /**
- * Ett fysiksteg för brädan. Returnerar läget att spegla in i spelarens P.
- * ctl: {thr, steer, jump, boosting, top (toppfartsbonus), bTop, turn}
+ * One physics step for the board. Returns the state to mirror into the player's P.
+ * ctl: {thr, steer, jump, boosting, top (top speed bonus), bTop, turn}
  */
 export function stepBoard(dt, ctl, out) {
   const b = S.body, world = S.world;
@@ -182,13 +185,13 @@ export function stepBoard(dt, ctl, out) {
   _up.set(0, 1, 0).applyQuaternion(_q); _fwd.set(0, 0, 1).applyQuaternion(_q);
   _v.set(lv.x, lv.y, lv.z); _w.set(av.x, av.y, av.z);
 
-  // svävfjädrar
+  // hover springs
   const kTot = MASS * (2 * Math.PI * SPRING_HZ) ** 2, k = kTot / 4;
   const c = 2 * SPRING_ZETA * Math.sqrt(kTot * MASS) / 4;
   const rest = HOVER + (MASS * GRAVITY) / kTot;
   let hits = 0, gsum = 0; _n.set(0, 0, 0);
   const down = { x: -_up.x, y: -_up.y, z: -_up.z };
-  // främre strålarna tittar en bit framåt i farten, så att fjädrarna hinner lyfta inför en ramp
+  // the front rays look a bit ahead along the velocity, so the springs have time to lift before a ramp
   const ahead = Math.min(0.9, Math.max(0, _v.dot(_fwd)) * 0.035);
   for (const corner of S.corners) {
     _r.copy(corner).applyQuaternion(_q); _p.set(t.x + _r.x, t.y + _r.y, t.z + _r.z);
@@ -199,7 +202,7 @@ export function stepBoard(dt, ctl, out) {
     const d = hit.timeOfImpact - RAY_UP;
     if (d < rest + 0.25) {
       hits++; _n.x += hit.normal.x; _n.y += hit.normal.y; _n.z += hit.normal.z;
-      // fart i fästpunkten längs brädans uppåtriktning
+      // velocity at the anchor point along the board's up direction
       _a.copy(_w).cross(_r).add(_v);
       const vu = _a.dot(_up);
       const F = Math.max(0, k * (rest - d) - c * vu);
@@ -211,7 +214,7 @@ export function stepBoard(dt, ctl, out) {
   if (hits) _n.normalize(); else _n.copy(UP);
   S.normal.copy(_n);
   const gy = hits ? gsum / Math.max(1, hits) : S.gy;
-  // markhöjd även i luften: stråle rakt ner från mitten
+  // ground height in the air too: ray straight down from the center
   let groundY = gy;
   {
     const hit = world.castRay(new RAPIER.Ray({ x: t.x, y: t.y, z: t.z }, { x: 0, y: -1, z: 0 }), 60, true, undefined, undefined, S.col, b);
@@ -219,59 +222,65 @@ export function stepBoard(dt, ctl, out) {
   }
   S.gy = groundY;
 
-  // riktningar i markplanet
+  // directions in the ground plane
   const n = grounded ? _n : UP;
   const f = _fwd.clone().addScaledVector(n, -_fwd.dot(n)).normalize();
-  _right.copy(f).cross(n).normalize(); // höger i brädans färdriktning
+  _right.copy(f).cross(n).normalize(); // right relative to the board's direction of travel
   const fs = _v.dot(f), lat = _v.dot(_right), sp = Math.hypot(_v.x, _v.z);
 
-  // gas, broms, boost
+  // throttle, brake, boost
   const base = 24 + ctl.top;
   let F = 0;
-  // Motorn: orkar mindre ju närmare toppfarten (som en elmotor) och ger inget över den.
-  // Utan gas verkar bara luftmotstånd och lite svävfriktion, så brädan glider.
+  // The motor: pulls less the closer it gets to top speed (like an electric motor) and gives nothing above it.
+  // Without throttle only air drag and a little hover friction act, so the board glides.
   const need = (v) => DRAG * v * v + ROLL * MASS * v;
   const vf = Math.max(0, fs);
-  if (ctl.thr > 0 || ctl.boosting) {
+  if (vf >= KICK_V * 0.85 && (ctl.thr > 0 || ctl.boosting)) {
     const vtop = ctl.boosting ? base + ctl.bTop : base;
     const a0 = (ctl.thr > 0 ? ACC * ctl.thr : 0) + (ctl.boosting ? ctl.bAcc : 0);
     if (vf < vtop) F = need(vf) + MASS * a0 * (1 - vf / vtop);
+    // uphill the motor takes 70 % of gravity's braking, so ramps and slopes do not eat all the speed
+    if (f.y > 0) F += 0.7 * MASS * GRAVITY * f.y * Math.max(ctl.thr, ctl.boosting ? 1 : 0);
   } else if (ctl.thr < 0) F = fs > 1 ? 28 * MASS * ctl.thr : (fs > -8 ? 9 * MASS * ctl.thr : 0);
   if (!grounded) F *= 0.15;
   let ix = f.x * F * dt, iy = f.y * F * dt, iz = f.z * F * dt;
-  // luftmotstånd och svävfriktion
+  if (ctl.kickDv && grounded) { ix += f.x * MASS * ctl.kickDv; iy += f.y * MASS * ctl.kickDv; iz += f.z * MASS * ctl.kickDv; }
+  // air drag and hover friction
   const vm = _v.length();
   const roll = grounded ? ROLL * MASS : 0;
   ix -= (DRAG * vm + roll) * _v.x * dt; iz -= (DRAG * vm + roll) * _v.z * dt; iy -= DRAG * vm * _v.y * dt;
-  // sidogrepp ger lite drift
+  // lateral grip allows a little drift
   if (grounded) { const g = -MASS * lat * (1 - Math.exp(-GRIP * dt)); ix += _right.x * g; iy += _right.y * g; iz += _right.z * g; }
   b.applyImpulse({ x: ix, y: iy, z: iz }, true);
 
-  // hopp
+  // jump
   let jumped = false;
   if (ctl.jump && grounded) {
     const v = b.linvel(); b.setLinvel({ x: v.x, y: Math.max(v.y, 0) + JUMP_V, z: v.z }, true); jumped = true;
   }
 
-  // styrning: girhastighet runt markens normal
-  const turn = 2.5 * ctl.turn * (0.35 + 0.65 * Math.min(1, Math.abs(fs) / 8)) * (fs < -0.5 ? -1 : 1) * (1 - 0.4 * Math.min(1, Math.max(0, (sp - 15) / 18)));
-  const target = -ctl.steer * turn * (grounded ? 1 : 0.6);
+  // steering: yaw rate around the ground normal
+  // On the ground the turn is limited by how much lateral acceleration a carve can take (a = v·ω),
+  // so at high speed the turn gets wide. In the air the rider can rotate the board freely (the velocity does not follow).
+  const vabs = Math.abs(fs);
+  const turn = Math.min(2.6 * ctl.turn * (0.4 + 0.6 * Math.min(1, vabs / 3)), A_LAT * ctl.turn / Math.max(1, vabs)) * (fs < -0.5 ? -1 : 1);
+  const target = grounded ? -ctl.steer * turn : -ctl.steer * 3.2;
   const wn = _w.dot(n);
   _w.addScaledVector(n, (target - wn) * Math.min(1, 12 * dt));
-  // håll brädan rätt: vrid upp mot marknormalen (i luften mot lodrätt, svagare)
-  const tgtUp = grounded ? _n : UP, kp = grounded ? 70 : 14, kd = grounded ? 14 : 5;
+  // keep the board upright: rotate toward the ground normal (in the air toward vertical, weaker)
+  const tgtUp = grounded ? _n : UP, kp = grounded ? 180 : 30, kd = grounded ? 32 : 9;
   const err = _a.copy(_up).cross(tgtUp);
   const wPerp = _p.copy(_w).addScaledVector(n, -_w.dot(n));
   _w.addScaledVector(err, kp * dt).addScaledVector(wPerp, -kd * dt);
   b.setAngvel(v3(_w), true);
 
-  // steg
+  // step
   const pre = b.linvel(), preW = b.angvel();
   world.timestep = dt;
   world.step();
   let post = b.linvel();
-  // Skär det brädan verkligen rör vid (även med hörnet i en sväng). Räcker farten
-  // tas hindret bort och farten från före krocken återställs; spelet drar sedan av förlusten.
+  // Cut what the board actually touches (even with the corner in a turn). If the speed is enough
+  // the obstacle is removed and the speed from before the impact is restored; the game then subtracts the loss.
   const cuts = [];
   if (ctl.canCut) {
     const preSp = Math.hypot(pre.x, pre.z);
@@ -288,7 +297,7 @@ export function stepBoard(dt, ctl, out) {
   }
   const impact = cuts.length ? 0 : Math.hypot(post.x - pre.x, post.z - pre.z);
 
-  // spegla ut
+  // mirror out
   const p2 = b.translation(), q2 = b.rotation();
   _q.set(q2.x, q2.y, q2.z, q2.w); _fwd.set(0, 0, 1).applyQuaternion(_q);
   out.x = p2.x; out.y = p2.y; out.z = p2.z;
@@ -303,18 +312,18 @@ export function stepBoard(dt, ctl, out) {
   updateLoose(dt);
 }
 
-/** Fysik för lösa delar när brädan inte körs (meny, garage). */
+/** Physics for loose parts when the board is not being ridden (menu, garage). */
 export function stepIdle(dt) {
   if (!S.world) return;
   S.world.timestep = dt; S.world.step(); updateLoose(dt);
 }
 
-// ---------- fällda träd
-// Medan trädet faller krockar det inte med brädan (annars kör man in i sitt eget träd).
+// ---------- felled trees
+// While the tree is falling it does not collide with the board (otherwise you ride into your own tree).
 
 /**
- * Ett träd faller som en riktig kropp. g är en THREE.Group med origo vid stammens fot.
- * dir: färdriktning (x, z), sp: fart. onLand anropas en gång när kronan slår i.
+ * A tree falls as a real body. g is a THREE.Group with its origin at the foot of the trunk.
+ * dir: direction of travel (x, z), sp: speed. onLand is called once when the crown hits the ground.
  */
 export function spawnTree(g, t, dirx, dirz, sp, onLand) {
   const y0 = g.position.y;
@@ -330,13 +339,13 @@ export function spawnTree(g, t, dirx, dirz, sp, onLand) {
   S.trees.push({ g, body, t: 0, landed: false, onLand });
 }
 
-// ---------- avskurna bitar
+// ---------- cut-off pieces
 
 const debrisGeo = new THREE.BoxGeometry(1, 1, 1);
 const MAX_DEBRIS = 90;
 /**
- * Lösa bitar som flyger av när något skärs. Krockar med världen men inte med brädan.
- * parent: THREE-grupp att lägga dem i. v: brädans fart.
+ * Loose pieces that fly off when something is cut. Collide with the world but not with the board.
+ * parent: THREE group to put them in. v: the board's velocity.
  */
 export function spawnDebris(parent, mat, x, y, z, n, size, vx, vz) {
   for (let k = 0; k < n; k++) {
@@ -379,7 +388,7 @@ function updateLoose(dt) {
         _up.set(0, 1, 0).applyQuaternion(f.g.quaternion);
         if (_up.y < 0.35 || f.t > 4) { f.landed = true; f.onLand && f.onLand(f.g.position, _up); }
       } else if (!f.solid && f.t > 2.2) {
-        // när trädet ligger blir det ett hinder även för brädan
+        // once the tree is lying down it becomes an obstacle for the board too
         f.solid = true;
         for (let c = 0; c < f.body.numColliders(); c++) f.body.collider(c).setCollisionGroups(GROUP_WORLD);
       }
@@ -391,7 +400,7 @@ function updateLoose(dt) {
   }
 }
 
-/** Tar bort alla lösa delar (vid omstart av världen). */
+/** Removes all loose parts (when the world restarts). */
 export function clearLoose() {
   for (const d of [...S.debris]) killDebris(d);
   for (const f of S.trees) { if (f.body && S.world) S.world.removeRigidBody(f.body); f.g.parent && f.g.parent.remove(f.g); }

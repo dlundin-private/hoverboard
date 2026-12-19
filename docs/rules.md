@@ -1,0 +1,72 @@
+# Game rules, constants and data formats
+
+## Movement (Rapier physics, since 2026-12-19)
+- Board + rider weigh 85 kg, carried by four stiff hover springs (5.5 Hz, damping ratio 1.05). Hover height 0.42 m; tall grass is cut at 0.40 m. The springs' rays start 0.6 m above the board and the front ones look ahead with speed, so the board rides up ramps.
+- Gravity 9.81 m/s². Air drag F = 0.45·v² (a rider's ½·ρ·CdA), hover friction 0.04/s. Without throttle the board glides: from 87 km/h it drops to about 50 km/h in 4 s.
+- Below 4 m/s the rider kicks: each push (0.7 s) adds about 2.6 m/s. Above that the motor takes over: acceleration 17 m/s² from rest, fading linearly to zero at top speed 24 m/s (86 km/h) + the board's bonus. Uphill the motor carries 70 % of the slope's pull while throttling.
+- Boost: extra acceleration and top speed per edge (table below), charged by everything you cut.
+- Brake 28 m/s², reverse 9 m/s² (max 8 m/s). Side grip 5/s gives a little drift.
+- Turning is limited by carve grip: yaw rate ≤ 11 m/s² / speed (× the board's turn factor, max 2.6 rad/s). At 25 m/s a 90° turn takes over 3 s; a jump lets you spin the board freely (3.2 rad/s) while the velocity keeps its direction.
+- The board and rider lean into turns by tan φ = v·ω / g. Bumps do not tilt the board.
+- Jump: 5.6 m/s upward, peak about 1.6 m. You can jump over hedges and fences.
+- Cutting is decided by contact: when the board touches a cuttable obstacle fast enough, the obstacle is removed and the pre-impact speed is restored minus the cut loss. Too slow and Rapier bounces you off (hedges and bushes are soft: no restitution). Falling trees do not collide with the board until 2.2 s after being felled.
+- Prototype values (for reference): gravity 24, jump 8.6 m/s, speed controlled directly.
+
+## Edges
+| | Rakblad | Laser |
+|---|---|---|
+| Tall grass | 9 m/s (32 km/h) | 9 m/s |
+| Bushes | 15 m/s | 14 m/s |
+| Hedges | 18 m/s | 16 m/s |
+| Fences | never | 18 m/s |
+| Small trees | 22 m/s | 19.5 m/s |
+| Big trees | 28 m/s (needs boost) | 23 m/s |
+| Boost, extra acceleration | 24 m/s² | 11 m/s² |
+| Boost, extra top speed | +10 m/s | +4 m/s |
+
+Speed lost per cut: bush 7 %, hedge 6 %, fence 8 %, small tree 14 %, big tree 22 %. Below the threshold you bounce. Houses and walls always hold. Below 32 km/h tall grass slows you down.
+
+## Boards
+| Shape | Cutting half-width | Half length | Top speed | Turn |
+|---|---|---|---|---|
+| Arrow (Pil) | 0.64 | 1.18 | +1 | 1.15 |
+| Classic (Klassisk) | 0.60 | 1.17 | 0 | 1.0 |
+| Disc (Skiva) | 0.84 | 0.98 | −1 | 0.85 |
+| Katana | 0.46 | 1.38 | +3 | 0.92 |
+
+Customisation: shape, deck colour, pattern (plain, stripe, flames, tiger, checks, carbon), blade and glow colour, suit.
+
+## Worlds
+- Generated block: deterministic from a name (seeded random). Streets 10 m wide, blocks 36, 80 or 124 m. About 370 × 400 m.
+- Playground (Lekplats): 900 × 900 m of dense tall grass with two-way ramps (hills, spines, tables, waves) along a 160 m ring.
+- Real place: compact JSON built from OSM (below), at most about 1,300 × 1,300 m, with terrain. Gardens, plot boundaries, hedges, fences and extra grass are generated at build time from the seed, not stored.
+
+### Compact world format (v1; v2 = v1 + ter)
+Coordinates in metres, x east, z south, origin at the centre of the area, rounded to 0.1 m.
+```json
+{
+  "v": 2, "name": "Place name", "lat0": 55.70, "lon0": 13.06,
+  "b": [minX, maxX, minZ, maxZ],
+  "roads": [[class, width, x0, z0, x1, z1, ...]],
+  "areas": [["grass" | "wood" | "scrub" | "water" | "pitch" | "paved" | "flower", x0, z0, ...]],
+  "bld":   [[height, x0, z0, x1, z1, ...]],
+  "hedge": [[x0, z0, x1, z1, ...]],
+  "fence": [[...]], "wall": [[...]],
+  "trees": [x0, z0, x1, z1, ...],
+  "rows":  [[...]],
+  "ter":   {"s": 5, "x0": minX, "z0": minZ, "nx": 0, "nz": 0, "o": centre height above sea level in dm, "h": [height in dm relative to the centre, row by row in z]}
+}
+```
+Road classes: `"r"` road, `"rb"` / `"rl"` / `"rr"` road with sidewalks on both / left / right side, `"s"` separately mapped sidewalk (`footway=sidewalk`), `"p"` path.
+
+## Tracks and times
+```json
+// track
+{ "name": "...", "world": "mitt kvarter" | "lekplats" | "osm:<world-id>", "worldLabel": "...",
+  "start": {"x": 0, "z": 0, "h": 1.57}, "rings": [{"x": 0, "z": 0}],
+  "splits": [2, 5], "segNames": ["...", "...", "..."], "author": "<user-id>", "created": 0, "len": 2100 }
+// times, one document per person
+{ "t": { "<track-id>": { "rakblad": {"total": 92.4, "shape": "arrow", "at": 0, "segs": [21.3, 30.1, 41.0]},
+                         "laser":   { ... } } } }
+```
+Segment `k` ends at ring `splits[k]` (the last segment at the last ring) and starts at the previous boundary or the start. The best segment time is kept independently of the best total time.

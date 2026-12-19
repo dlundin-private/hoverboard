@@ -1,45 +1,31 @@
-# Plan för flytten till Claude Code
+# Roadmap
 
-## Steg 1: Projekt och byggsystem
-- Vite + TypeScript (eller JavaScript om det går snabbare), three.js från npm i aktuell version. Prototypen använder r128; uppgraderingen påverkar bl.a. `InstancedMesh.instanceMatrix.updateRange` (heter `addUpdateRange` i nyare versioner), färghantering (sRGB) och `onBeforeCompile`-ankarna i markskuggaren.
-- Dela upp prototypen i moduler. Naturliga gränser finns redan i filen (kommentarer `// ----------`):
-  - `world/` – gemensam byggare (`newBuilder`, `finishWorld`), genererat kvarter (`buildWorld`), OSM (`parseOSM`, `osmToWorld`, `buildWorldFromData`), hinderrutnät och kollisionsformer
-  - `board/` – brädformer, texturer för däcket, laserfält, ljusspår, åkare
-  - `physics/` – rörelse, kollision, skärning (`physics`, `collide`, `cutObstacle`, `mow`)
-  - `fx/` – partiklar, laserblixtar, brända grässtrån, fallande träd
-  - `audio/`, `input/` (tangentbord, styrspak), `ui/` (menyer, HUD, garage), `net/` (banor, tider, världar)
-- Målet med steg 1: samma spel, samma känsla, nu i moduler. Inga nya funktioner.
+## Done
+- **Project and build:** Vite, three.js r187 and Rapier from npm, the prototype moved in. Published to GitHub Pages on every push to `main`.
+- **Physics:** Rapier board on hover springs, real drag and gliding, kick start, carve-limited turning, free spin in the air, cutting by contact, loose bodies for felled trees and cut pieces.
+- **Real places:** search (Nominatim), fetch via Overpass with mirrors and retries, terrain from AWS Terrarium tiles, sidewalks from OSM tags, generated gardens (plots, hedges, fences, bushes, trees, tall grass).
+- **Look:** colour management and tone mapping, sun shadows that follow the player, sky, houses with roofs/windows/doors, picket fences, stone walls, lumpy hedges, grass made of blades with wind and two levels of detail.
+- **Playground:** 900 × 900 m of dense grass with two-way ramps.
+- **Rider:** sideways stance with an IK skeleton, kick, weight shift, carve lean and hand-in-grass.
 
-## Steg 2: Riktig OSM utan filimport
-I prototypen måste man exportera map.osm och ladda upp den, eftersom artifacts inte får hämta data från nätet. Ett eget projekt kan hämta direkt:
-- Sök plats (Nominatim) och hämta området via Overpass API. Följ användarvillkoren: egen User-Agent, cache, låg frekvens.
-- Behåll `osmToWorld` som översättning, men låt den ta Overpass-JSON i stället för XML (eller båda).
-- Spara byggda världar som kompakt JSON (formatet i `spel.md`) så att alla får exakt samma värld.
-- Fyll i det OSM saknar: tomtgränser med häckar och staket, rabatter och buskar i trädgårdar, eftersom bostadstomter sällan är kartlagda.
-- Testa med riktiga områden; prototypen är bara testad mot en syntetisk OSM-fil.
+## Next
+- **Split `src/game.js`** into modules (`world/`, `board/`, `fx/`, `audio/`, `input/`, `ui/`, `net/`). Natural boundaries are the `// ----------` sections.
+- **Mobile:** measure on real phones; the biggest costs are the grass (up to ~250 000 clumps in 32 m chunks) and the shadow pass. Consider merging static geometry per chunk and pooling particles.
+- **Better Swedish elevation:** Lantmäteriet's elevation model needs a login, so it needs our own server or a preprocessing step. Decide together with the backend.
+- **OSM details:** courtyards (inner rings) are ignored; bridges and levels are not handled.
 
-## Steg 3: Backend för banor, tider och världar
-I prototypen sköts delad data av artifactens inbyggda databas och fillagring (`window.claude.use('db' | 'assets' | 'user')`). Det finns inte utanför claude.ai. Utan backend faller spelet tillbaka till lokalt läge (localStorage), vilket redan fungerar.
+## Open decision: backend for tracks, times and worlds
+The prototype stored shared data in claude.ai's built-in database; outside claude.ai the game runs in local mode (localStorage), which already works.
 
-Öppet beslut: vilken backend. Behov:
-- Inloggning (enkel, familjevänlig)
-- Banor: läsbara för alla, skrivbara av upphovspersonen, ägaren modererar
-- Tider: alla läser, var och en skriver bara sina egna
-- Världar: kompakt JSON, 0,2–2 MB per plats
-Alternativ att jämföra: Supabase, Firebase, egen liten server. Inget Cloudflare.
+Needs:
+- Simple, family-friendly sign-in
+- Tracks: readable by everyone, writable by the author, moderated by the owner
+- Times: everyone reads, each person writes only their own
+- Worlds: compact JSON, 0.2–2 MB per place
 
-## Steg 4: Strava-delen på riktigt
-- Spara banor i latitud/longitud, inte lokala meter, så att två personer på samma gata tävlar i samma värld.
-- Fristående segment som matchas automatiskt mot alla körningar som passerar dem, oberoende av vilken bana man körde.
-- Topplistor per bana, per segment och per kant (Rakblad/Laser).
+Candidates: Supabase, Firebase, a small server of our own. No Cloudflare. Ask before choosing.
 
-## Steg 5: Mobil och prestanda
-- PWA (installera på hemskärmen, fungera offline för redan hämtade platser).
-- Mät på riktiga telefoner. Största kostnaderna: gräset (upp till ~90 000 instanser i rutor om 32 m) och omritning av stora instansbuffertar.
-- Överväg LOD för gräs och träd, och att slå ihop statisk geometri per ruta.
-
-## Kända brister i prototypen
-- Ingen visuell provkörning har kunnat göras där den byggdes. Marktexturerna (shaderbaserade mönster) är inte sedda av någon annan än användaren.
-- Bildfrekvensen är inte uppmätt.
-- OSM-importen är bara testad mot syntetisk data. Byggnader med gårdar (inre ringar) ignoreras, broar och nivåer hanteras inte.
-- Fallande träd och partiklar skapar objekt löpande; poola dem.
+## Strava part, for real
+- Store tracks in latitude/longitude, not local metres, so two people on the same street race in the same world.
+- Standalone segments matched automatically against every run that passes them, whatever track was ridden.
+- Leaderboards per track, per segment and per edge (Rakblad/Laser).

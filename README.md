@@ -1,11 +1,33 @@
-# Hoverklipp – startkit för Claude Code
+# Hoverklipp
 
-1. Packa upp mappen där du vill ha projektet.
-2. Öppna en terminal i mappen och kör `git init` och sedan `claude`.
-3. Klistra in första prompten nedan.
+A 3D hoverboard game in the browser, made for the family. The board has razor-sharp edges: the faster you ride, the thicker the things it cuts through — tall grass, bushes, hedges, fences and finally whole trees. Ride a generated neighbourhood, a playground full of ramps, or any real place pulled straight from OpenStreetMap with its terrain.
 
-Prototypen kan öppnas direkt: `docs/prototyp/hoverklipp.html`. Utanför claude.ai körs den i lokalt läge, så banor och tider sparas bara i webbläsaren.
+Play: **https://hoverklipp.chandler.se** (the game is in Swedish).
 
-## Första prompten
+No ads, nothing to buy.
 
-Läs CLAUDE.md, docs/plan.md och docs/spel.md. Gör steg 1 i planen: sätt upp projektet med Vite och three.js från npm och dela upp prototypen i moduler utan att ändra spelkänslan. Börja med att föreslå modulstrukturen och vilken three.js-version du vill uppgradera till, och vänta på mitt ok innan du skriver kod.
+## Features
+- Realistic hoverboard physics: hover springs, inertia, air drag, weight on slopes, kick start, carving turns, jumps and spins.
+- Cut grass, bushes, hedges, fences and trees; felled trees and cut pieces fly as physics bodies.
+- Real places from OpenStreetMap with elevation, sidewalks, houses with roofs and windows, and generated gardens.
+- Two edges (Rakblad and Laser), a garage for your board, first and third person, a minimap.
+- Record your own tracks with segments and chase best times.
+
+## Development
+```
+npm install
+npm run dev      # Vite dev server
+npm test         # Vitest
+npm run build    # writes public/licenses.txt, type-checks and builds to dist/
+```
+Every push to `main` is built and published to GitHub Pages by `.github/workflows/pages.yml`.
+
+Project notes for contributors (and for Claude Code) are in `CLAUDE.md`; rules, constants and data formats in `docs/rules.md`; the roadmap in `docs/plan.md`. The original single-file prototype is kept in `docs/prototyp/`.
+
+## Credits
+- Physics: [Rapier](https://rapier.rs) by Dimforge — Apache License 2.0
+- 3D rendering: [three.js](https://threejs.org) — MIT License
+- Map data: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors — ODbL. Place search by [Nominatim](https://nominatim.org), data via the [Overpass API](https://overpass-api.de).
+- Elevation: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen / AWS Open Data)
+
+The full license texts of the bundled libraries ship with the game as `licenses.txt`.

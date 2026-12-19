@@ -1,19 +1,19 @@
-// Fyller i det OpenStreetMap nästan aldrig har: tomter runt villor med häckar och
-// staket, buskar, träd och högt gräs i trädgårdarna, och glesare gräs på öppen mark.
+// Fills in what OpenStreetMap almost never has: plots around houses with hedges and
+// fences, bushes, trees and tall grass in the gardens, and sparser grass on open ground.
 //
-// Metod: ett rutnät på 2 m markerar gator, hus och annat som är upptaget. Varje
-// villa breder ut sig över fri mark (bredden först, stoppas av gator) så att
-// närmaste hus äger varje ruta. Tomten blir sedan en rektangel riktad efter huset
-// som växer så långt huset äger marken. Allt slumpas med världens frö.
+// Method: a 2 m grid marks streets, houses and anything else that is occupied. Each
+// house spreads out over free ground (breadth-first, stopped by streets) so that
+// the nearest house owns each cell. The plot then becomes a rectangle aligned with the house
+// that grows as far as the house owns the ground. Everything is randomized with the world seed.
 
 const CELL = 2;
 const FREE = 0, ROAD = 1, BLD = 2, BLOCK = 3;
 
 /**
- * B: världsbyggaren (line, tree, bush, bed, rectFree, regions, R, rnd).
- * ctx: {minX,maxX,minZ,maxZ, roads: [[halvbredd, x0,z0,x1,z1,...]], blds: [{p, bb, area, h}],
+ * B: the world builder (line, tree, bush, bed, rectFree, regions, R, rnd).
+ * ctx: {minX,maxX,minZ,maxZ, roads: [[half width, x0,z0,x1,z1,...]], blds: [{p, bb, area, h}],
  *       blocked: [{p, bb}], isSea(x,z), pip}
- * Returnerar {plots, plotA, fieldA} där plots/fält är gräsytor att lägga till.
+ * Returns {plots, plotA, fieldA} where plots/fields are grass areas to add.
  */
 export function fillGardens(B, ctx) {
   const { minX, maxX, minZ, maxZ, pip } = ctx;
@@ -23,7 +23,7 @@ export function fillGardens(B, ctx) {
   const cx = (i) => minX + (i + 0.5) * CELL, cz = (j) => minZ + (j + 0.5) * CELL;
   const at = (x, z) => { const i = ci(x), j = cj(z); return i < 0 || j < 0 || i >= nx || j >= nz ? -1 : j * nx + i; };
 
-  // gator (med trottoar/dike)
+  // streets (with sidewalk/ditch)
   for (const r of ctx.roads) {
     const hw = r[0] + 1.5;
     for (let k = 1; k + 3 < r.length; k += 2) {
@@ -37,7 +37,7 @@ export function fillGardens(B, ctx) {
       }
     }
   }
-  // hus och upptagna ytor (vatten, parkering, planer, skog)
+  // houses and occupied areas (water, parking, pitches, forest)
   const stamp = (p, bb, val, pad) => {
     for (let j = Math.max(0, cj(bb.z0 - pad)); j <= Math.min(nz - 1, cj(bb.z1 + pad)); j++)
       for (let i = Math.max(0, ci(bb.x0 - pad)); i <= Math.min(nx - 1, ci(bb.x1 + pad)); i++) {
@@ -49,9 +49,9 @@ export function fillGardens(B, ctx) {
   for (const a of ctx.blocked) stamp(a.p, a.bb, BLOCK, 0);
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) if (kind[j * nx + i] === FREE && ctx.isSea(cx(i), cz(j))) kind[j * nx + i] = BLOCK;
 
-  // villor: små och medelstora bostadshus
+  // houses: small and medium-sized residential buildings
   const houses = ctx.blds.filter((b) => b.area >= 45 && b.area <= 400 && b.h <= 10);
-  // bredden först från alla villor samtidigt; max 26 m från huset
+  // breadth-first from all houses at once; max 26 m from the house
   const q = new Int32Array(nx * nz); let qh = 0, qt = 0;
   houses.forEach((b, id) => {
     for (let j = Math.max(0, cj(b.bb.z0)); j <= Math.min(nz - 1, cj(b.bb.z1)); j++)
@@ -76,7 +76,7 @@ export function fillGardens(B, ctx) {
   const ownerAt = (x, z) => { const k = at(x, z); return k < 0 ? -2 : kind[k] === ROAD ? -3 : owner[k]; };
 
   houses.forEach((b, id) => {
-    // husets riktning: längsta kanten
+    // the house's orientation: the longest edge
     const p = b.p; let best = 0, ang = 0, gx = 0, gz = 0;
     for (let k = 0; k < p.length; k += 2) {
       const ax = p[k], az = p[k + 1], bx = p[(k + 2) % p.length], bz = p[(k + 3) % p.length], L = Math.hypot(bx - ax, bz - az);
@@ -91,7 +91,7 @@ export function fillGardens(B, ctx) {
       u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
     }
     const W = (u, v) => [gx + ux * u + vx * v, gz + uz * u + vz * v];
-    // väx åt varje håll så länge huset äger marken
+    // grow in each direction as long as the house owns the ground
     const ext = [u0, u1, v0, v1], why = ['open', 'open', 'open', 'open'], who = [-1, -1, -1, -1];
     for (let side = 0; side < 4; side++) {
       const alongU = side >= 2, sgn = side % 2 ? 1 : -1;
@@ -112,7 +112,7 @@ export function fillGardens(B, ctx) {
       }
     }
     const [eu0, eu1, ev0, ev1] = ext;
-    if (eu1 - eu0 < (u1 - u0) + 3 || ev1 - ev0 < (v1 - v0) + 3) return; // för trångt för en trädgård
+    if (eu1 - eu0 < (u1 - u0) + 3 || ev1 - ev0 < (v1 - v0) + 3) return; // too cramped for a garden
     const c = [W(eu0, ev0), W(eu1, ev0), W(eu1, ev1), W(eu0, ev1)];
     const poly = [c[0][0], c[0][1], c[1][0], c[1][1], c[2][0], c[2][1], c[3][0], c[3][1]];
     const area = (eu1 - eu0) * (ev1 - ev0) - (u1 - u0) * (v1 - v0);
@@ -120,11 +120,11 @@ export function fillGardens(B, ctx) {
     let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const [x, z] of c) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
     plots.push({ poly, bb: { x0, x1, z0, z1 } });
 
-    // gränser: sida 0 = u0 (kant c0–c3), 1 = u1 (c1–c2), 2 = v0 (c0–c1), 3 = v1 (c3–c2)
+    // boundaries: side 0 = u0 (edge c0–c3), 1 = u1 (c1–c2), 2 = v0 (c0–c1), 3 = v1 (c3–c2)
     const edges = [[c[0], c[3]], [c[1], c[2]], [c[0], c[1]], [c[3], c[2]]];
-    const style = rnd(); // samma stil runt hela tomten
+    const style = rnd(); // same style around the whole plot
     for (let side = 0; side < 4; side++) {
-      if (why[side] === 'nb' && who[side] < id) continue; // grannen bygger den gemensamma gränsen
+      if (why[side] === 'nb' && who[side] < id) continue; // the neighbor builds the shared boundary
       const r = rnd();
       let k = null;
       if (why[side] === 'road') k = style < 0.5 ? 'hedge' : style < 0.85 ? 'fence' : null;
@@ -132,14 +132,14 @@ export function fillGardens(B, ctx) {
       if (!k) continue;
       const [a, bq] = edges[side];
       if (why[side] === 'road') {
-        // infart: en lucka på 3,5 m
+        // driveway: a 3.5 m gap
         const L = Math.hypot(bq[0] - a[0], bq[1] - a[1]); if (L < 8) { B.line(k, a[0], a[1], bq[0], bq[1]); continue; }
         const g0 = R(0.15, 0.85 - 3.5 / L), g1 = g0 + 3.5 / L;
         B.line(k, a[0], a[1], a[0] + (bq[0] - a[0]) * g0, a[1] + (bq[1] - a[1]) * g0);
         B.line(k, a[0] + (bq[0] - a[0]) * g1, a[1] + (bq[1] - a[1]) * g1, bq[0], bq[1]);
       } else B.line(k, a[0], a[1], bq[0], bq[1]);
     }
-    // innehåll: buskar längs kanterna, träd på baksidan, ibland en rabatt
+    // contents: bushes along the edges, trees at the back, sometimes a flower bed
     const inPlot = (m) => { const u = R(eu0 + m, eu1 - m), v = R(ev0 + m, ev1 - m); return { u, v, xy: W(u, v) }; };
     const nearHouse = (u, v, m) => u > u0 - m && u < u1 + m && v > v0 - m && v < v1 + m;
     const nb = 2 + Math.floor(rnd() * 5);
@@ -162,7 +162,7 @@ export function fillGardens(B, ctx) {
     }
   });
 
-  // öppen mark som ingen tomt äger: glesare högt gräs, enstaka träd och buskar
+  // open ground that no plot owns: sparser tall grass, the odd tree and bush
   const fields = []; let fieldA = 0; const BS = 12;
   for (let z = minZ; z < maxZ - BS; z += BS) for (let x = minX; x < maxX - BS; x += BS) {
     let free = 0;

@@ -1,39 +1,42 @@
 # Hoverklipp
 
-3D-hoverboardspel i webbläsaren. Brädan har vassa kanter: kör du tillräckligt fort skär den igenom högt gräs, och ju fortare du kör desto tjockare saker går den igenom (buskar, häckar, staket, små och stora träd). Spelet byggs på riktiga platser från OpenStreetMap. Spelarna registrerar egna banor med segment och jagar bästa tid per bana och per segment, ungefär som Strava.
+A 3D hoverboard game in the browser. The board has razor-sharp edges: ride fast enough and it cuts through tall grass, and the faster you go the thicker the things it slices (bushes, hedges, fences, small and big trees). Worlds are built from real places in OpenStreetMap. Players record their own tracks with segments and chase the best time per track and per segment, a bit like Strava.
 
-Hobbyprojekt för familjen. Inga annonser, inget att köpa, ingen pay-to-win.
+A hobby project for the family. No ads, nothing to buy, no pay-to-win.
 
-## Utgångsläge
+## Background
 
-En fungerande prototyp finns i `docs/prototyp/hoverklipp.html`: en enda HTML-fil på cirka 1 700 rader med three.js r128 från CDN. Den byggdes som en artifact i claude.ai och går att öppna direkt i en webbläsare (då körs den i lokalt läge, se nedan). Den är referensen för hur spelet ska kännas. Bygg om den till ett riktigt projekt, men ändra inte spelkänslan utan att fråga.
+The original prototype is `docs/prototyp/hoverklipp.html`: a single ~1,700-line HTML file with three.js r128 from a CDN, built as a claude.ai artifact. Keep it untouched as a reference for rules and look. Its arcade physics is no longer the reference for the feel (see below).
 
-`docs/plan.md` beskriver flytten steg för steg och vilka beslut som är öppna.
-`docs/spel.md` innehåller spelregler, alla viktiga konstanter och dataformat.
+`docs/plan.md` describes the roadmap and open decisions. `docs/rules.md` has the game rules, the important constants and the data formats.
 
-## Fasta beslut
+## Fixed decisions
 
-- Kartdata från OpenStreetMap, inte Google Maps. Visa alltid källangivelsen "© OpenStreetMap-bidragsgivare" när en riktig plats visas (ODbL).
-- Spelet ska fungera bra på mobil: pekstyrning, 60 fps som mål, adaptiv upplösning.
-- Visuell stil: ren låg-poly med mjuka färger. Inga brusiga texturer (det har provats och sänkte kvalitetskänslan). Fartkänsla skapas med klippränder, kamera, synfält, fartstreck och ljud.
-- Två kanter att välja i början: Rakblad (stark boost, skär inte staket) och Laser (skär staket och tjocka träd vid lägre fart, svag boost). Lasern ska synas tydligt.
-- Förstaperson och tredjeperson, valbart under spel.
-- Inget Cloudflare.
-- Publiceras med GitHub Pages via Actions (`.github/workflows/pages.yml`) från `main` till https://hoverklipp.chandler.se. Domänen ställs in i repots Pages-inställningar, inte med en CNAME-fil.
-- Svenska i spelet. Svenska kodkommentarer är ok.
-- Realistisk fysik med Rapier (beslutat 2026-12-19, spelkänslan fick ändras): brädan är en kropp på fyra svävfjädrar med tröghet, luftmotstånd och tyngd i backar. Prototypens arkadfysik är inte längre facit för känslan, bara för utseende och regler.
-- Riktiga platser har terräng från höjddata. Just nu AWS Terrarium-rutor. Lantmäteriets markhöjdmodell (bättre för Sverige) kräver inloggning och kan inte hämtas direkt från webbläsaren; den kräver en egen server eller ett förbearbetningssteg.
+- Map data from OpenStreetMap, not Google Maps. Always show the attribution "© OpenStreetMap-bidragsgivare" when a real place is shown (ODbL).
+- Must work well on mobile: touch controls, 60 fps target, adaptive quality (grass distance, shadow quality, pixel ratio).
+- Visual style: clean low-poly with soft colors and real lighting (tone mapping, sun shadows, sky). No noisy image textures; surface detail (windows, stone courses, tiles, lawn stripes) is drawn procedurally in shaders.
+- Two edges to choose from: Rakblad (strong boost, does not cut fences) and Laser (cuts fences and thick trees at lower speed, weak boost). The laser must be clearly visible.
+- First and third person, switchable while playing.
+- No Cloudflare.
+- Published with GitHub Pages via Actions (`.github/workflows/pages.yml`) from `main` to https://hoverklipp.chandler.se. The domain is set in the repo's Pages settings, not with a CNAME file.
+- Realistic physics with Rapier (decided 2026-12-19): the board is a rigid body on four stiff hover springs with inertia, real air drag and weight on slopes. It should feel like a tight, modern board, not a boat.
+- The rider stands sideways like on a snowboard or skateboard, kicks to get going, then rides on weight control (front foot = faster, back foot = brake). At speed, turns are wide (a 90° turn needs a jump) and the rider leans into carves; the inner hand can brush through tall grass.
+- Real places get terrain from elevation data (AWS Terrarium tiles today). Lantmäteriet's elevation model is better for Sweden but needs a login, so it requires our own server or a preprocessing step.
+- Credit open-source libraries visibly: in the menu and in the README, and ship their licenses (`public/licenses.txt`, generated by `npm run licenses`).
+- Language: the game itself is in Swedish. Everything on GitHub is in English: code comments, docs, commit messages, README.
 
-## Kod
+## Code
 
-- `npm run dev` startar Vite. Från samlingsmappen finns `hoverklipp-dev` (port 5183) och `hoverklipp-prototyp` (5184) i `.claude/launch.json`.
-- `src/game.js` är prototypens skript, flyttat nästan oförändrat. `src/physics/rapier.js` är fysiken, `src/world/places.js` hämtar plats, kartdata och höjd. `src/world/gardens.js` fyller i tomter, häckar, staket, buskar och träd som OSM saknar. `src/ui/minimap.js` är minikartan. Uppdelningen i fler moduler (plan steg 1) är inte gjord än.
-- three.js r187 med prototypens färger: färghantering av, linjär utgång, ljusstyrkor ×π.
-- I utvecklingsläge finns `window.__hk` för felsökning (P, W, keys, Phys).
+- `npm run dev` starts Vite. From the parent folder, `.claude/launch.json` has `hoverklipp-dev` (port 5183) and `hoverklipp-prototyp` (5184).
+- `src/game.js` is the prototype's script, moved in and extended; splitting it into more modules is still to do.
+- `src/physics/rapier.js` physics (board, hover springs, cutting by contact, loose bodies, terrain heightfield).
+- `src/board/rider.js` the rider skeleton and animation.
+- `src/world/places.js` place search, OSM fetch (Overpass, with mirrors and retries) and elevation; `src/world/gardens.js` fills in plots, hedges, fences, bushes and trees OSM lacks; `src/world/buildings.js` houses with roofs, windows and doors.
+- `src/ui/minimap.js` the minimap.
+- In dev mode `window.__hk` exposes state for debugging, and `window.__hkCam = (camera, board) => {...}` can override the camera for inspection shots.
 
-## Arbetssätt
+## Way of working
 
-- Git från första commit. Små, fungerande steg.
-- Behåll prototypen orörd i `docs/prototyp/` som facit.
-- Kör spelet i webbläsaren och titta på det efter varje visuell ändring. Mät bildfrekvensen på mobil innan prestandaarbete anses klart.
-- Fråga innan du väljer backend, hosting eller lägger till betaltjänster.
+- Small, working steps; commit often.
+- Run the game in the browser and look at it after every visual change. Measure the frame rate on a phone before calling performance work done.
+- Ask before choosing a backend or adding paid services.
