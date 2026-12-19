@@ -1200,7 +1200,7 @@ function physics(dt,inp){
   {const gH=hAt(P.x,P.z),out=P.x<W.minX-60||P.x>W.maxX+60||P.z<W.minZ-60||P.z>W.maxZ+60;
     if(P.y<gH-3||out||!isFinite(P.y)){console.warn('hoverklipp: board rescued',{x:+P.x.toFixed(1),y:+P.y.toFixed(1),z:+P.z.toFixed(1),ground:+gH.toFixed(1),place:W.label});
       const sp=safePos||{x:W.start.x,z:W.start.z,h:P.h};Phys.placeBoard(sp.x,sp.z,sp.h,curShape,hAt(sp.x,sp.z));stuckT=0;kickT=-1;airT=null;toast('Tillbaka på banan')}}
-  if(impact>9&&!bail)startBail();
+  if(impact>11&&!bail)startBail();   // a hard knock (over 11 m/s lost at once) throws you off
   // tricks: integrate rotation while airborne, judge the landing
   // flips only after the throttle has been released once in the air, so holding W over a ramp does not flip you
   if(!P.grounded){if(!airT)airT={yaw:0,pitch:0,t:0,armed:false};if(inp.thr===0)airT.armed=true;airT.yaw+=P.wy*dt;airT.pitch+=P.wr*dt;airT.t+=dt}

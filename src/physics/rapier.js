@@ -248,7 +248,7 @@ export function stepBoard(dt, ctl, out) {
   // Hover rays look through vegetation the board can cut at this speed (hedges, bushes, fences for the laser):
   // the board then sinks into it and slices it instead of floating on top of it.
   const spNow = Math.hypot(_v.x, _v.z);
-  const seeThrough = (c2) => { const o = S.cutMap.get(c2.handle); return !(o && (o.kind === 'hedge' || o.kind === 'bush' || o.kind === 'fence') && ctl.canCut && ctl.canCut(o, spNow, true)); };
+  const seeThrough = (c2) => { const o = S.cutMap.get(c2.handle); return !(o && (o.kind === 'hedge' || o.kind === 'bush' || o.kind === 'fence') && ctl.canCut && ctl.canCut(o, spNow / 1.12, true)); };   // only with a clear margin over the cutting speed
   for (const corner of S.corners) {
     _r.copy(corner).applyQuaternion(_q); _p.set(t.x + _r.x, t.y + _r.y, t.z + _r.z);
     const o = corner.z > 0 ? ahead : 0;
@@ -373,7 +373,13 @@ export function stepBoard(dt, ctl, out) {
       b.setLinvel(pre, true); b.setAngvel(preW, true); post = pre;
     }
   }
-  const impact = cuts.length ? 0 : Math.hypot(post.x - pre.x, post.z - pre.z);
+  let impact = cuts.length ? 0 : Math.hypot(post.x - pre.x, post.z - pre.z);
+  // hitting something soft (hedge, bush) only slows you down; it counts as a third of a hard knock
+  if (impact > 0) {
+    let hard = false, any = false;
+    world.contactPairsWith(S.col, (c2) => { if (S.groundCol && c2.handle === S.groundCol.handle) return; any = true; const o = S.cutMap.get(c2.handle); if (!o || (o.kind !== 'hedge' && o.kind !== 'bush')) hard = true; });
+    if (any && !hard) impact *= 0.33;
+  }
 
   // mirror out
   const p2 = b.translation(), q2 = b.rotation();
