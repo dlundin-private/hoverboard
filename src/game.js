@@ -802,7 +802,16 @@ buildBoard();
 
 const shadow=new THREE.Mesh(new THREE.CircleGeometry(1.15,20).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:0.3,depthWrite:false}));
 scene.add(shadow);
-const arrow=new THREE.Mesh(new THREE.ConeGeometry(0.32,1,8).rotateX(Math.PI/2),new THREE.MeshBasicMaterial({color:0xff6a1a}));scene.add(arrow);
+// Direction arrow: a flat, thick arrow lying almost level and tilted toward the camera, with a
+// white outline, so its direction reads from behind and against grass, sky and asphalt alike.
+const arrow=new THREE.Group();scene.add(arrow);
+{const sh=new THREE.Shape([[0,1.05],[0.75,0.15],[0.3,0.15],[0.3,-0.85],[-0.3,-0.85],[-0.3,0.15],[-0.75,0.15]].map(([x,y])=>new THREE.Vector2(x,y)));
+  const g=new THREE.ExtrudeGeometry(sh,{depth:0.2,bevelEnabled:true,bevelThickness:0.04,bevelSize:0.04,bevelSegments:1});
+  g.translate(0,0,-0.1);g.rotateX(Math.PI/2);             // shape +y -> forward (+z), lying flat
+  const tilt=new THREE.Group();tilt.rotation.x=-0.45;arrow.add(tilt);arrow.userData.tilt=tilt;
+  const body=new THREE.Mesh(g,new THREE.MeshLambertMaterial({color:0xff6a1a,emissive:0x5a1800}));
+  const edge=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color:0xffffff,side:THREE.BackSide}));edge.scale.setScalar(1.14);
+  body.renderOrder=edge.renderOrder=10;tilt.add(edge,body);arrow.scale.setScalar(0.85)}
 const beam=new THREE.Mesh(new THREE.CylinderGeometry(0.6,0.6,70,12,1,true),new THREE.MeshBasicMaterial({color:0xff6a1a,transparent:true,opacity:0.16,depthWrite:false}));scene.add(beam);
 const beam2=beam.clone();beam2.material=beam.material.clone();beam2.material.opacity*=0.45;beam2.scale.set(0.6,1,0.6);beam2.visible=false;beam.parent?beam.parent.add(beam2):scene.add(beam2);
 
@@ -1593,7 +1602,8 @@ function frame(t){
   updateTrails(sp);
   shadow.position.set(P.x,P.gy+0.045,P.z);const hs=1/(1+Math.max(0,P.y-P.gy-HOVER)*0.5);shadow.scale.set(hs,1,hs);shadow.material.opacity=0.16*hs;
   const nx=W.route[cpIdx];
-  if(arrow.visible&&nx){if(view==='fp')arrow.position.set(P.x+fx*7,P.y+2.3,P.z+fz*7);else arrow.position.set(P.x,P.y+2.6,P.z);arrow.rotation.y=Math.atan2(nx.x-P.x,nx.z-P.z)}
+  if(arrow.visible&&nx){if(view==='fp')arrow.position.set(P.x+fx*7,P.y+2.3,P.z+fz*7);else arrow.position.set(P.x+fx*1.2,P.y+2.9,P.z+fz*1.2);
+    arrow.rotation.y=Math.atan2(nx.x-P.x,nx.z-P.z);arrow.scale.setScalar(0.85*(1+0.06*Math.sin(t*0.008)))}
   W.rings.forEach((m,i)=>{if(i===cpIdx)m.rotation.z+=dt*1.2});
 
   const wantFar=state==='menu';if(wantFar!==farOn){farOn=wantFar;setRange(farOn)}
