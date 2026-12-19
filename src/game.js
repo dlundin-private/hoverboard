@@ -13,6 +13,10 @@ import { GrassField, polySpans, CELL as GCELL, MAX_H as GMAX } from './world/gra
 import { initMinimap, setMapWorld, showMinimap, drawMinimap, mapLayer } from './ui/minimap.js';
 import { openEditor } from './ui/editor.js';
 import * as Perf from './dev/perf.js';
+import { createPost } from './render/post.js';
+// three-mesh-bvh (MIT): a bounding volume tree on the houses, so the chase camera can ray-test them every frame
+import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
+THREE.BufferGeometry.prototype.computeBoundsTree=computeBoundsTree;THREE.BufferGeometry.prototype.disposeBoundsTree=disposeBoundsTree;
 // app updates (service worker): a new version is fetched in the background and switched to
 // the next time the player is in the menu, never in the middle of a ride
 let swUpdate=null;
@@ -54,7 +58,9 @@ sky.renderOrder=-1;sky.frustumCulled=false;scene.add(sky);
 const camera=new THREE.PerspectiveCamera(62,1,0.08,260);
 // the menu looks far: larger near plane there, otherwise flat surfaces fight over depth and flicker
 function setRange(far){scene.fog.near=far?180:90;scene.fog.far=far?680:360;camera.far=far?760:400;camera.near=far?2:0.08;camera.updateProjectionMatrix()}
-function resize(){const w=window.innerWidth,h=window.innerHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();drawSpeedFx(w,h)}
+const camRay=new THREE.Raycaster();camRay.firstHitOnly=true;
+let POST=null;   // post-processing, created below once the camera exists
+function resize(){const w=window.innerWidth,h=window.innerHeight;renderer.setSize(w,h,false);if(POST)POST.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();drawSpeedFx(w,h)}
 function drawSpeedFx(w,h){const c=document.getElementById('speedfx');if(!c||!c.getContext)return;const dpr=Math.min(window.devicePixelRatio||1,1.5);if(c.width===Math.round(w*dpr)&&c.height===Math.round(h*dpr))return;c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);
   const g=c.getContext('2d');const cx=c.width/2,cy=c.height*0.46,R=Math.hypot(c.width,c.height)/2;g.clearRect(0,0,c.width,c.height);
   for(let i=0;i<110;i++){const a=Math.random()*Math.PI*2,r0=R*(0.42+Math.random()*0.25),r1=R*(0.85+Math.random()*0.25),wd=(0.6+Math.random()*1.8)*dpr;
@@ -74,6 +80,8 @@ function setShadowLvl(l){shadowLvl=l;sun.castShadow=l>0;if(l>0){const n=l===2?20
 
 // ---------- constants
 // grass density level 0..2, lowered by the adaptive quality on slow devices
+// ambient occlusion and SMAA (render/post.js): on from the start on desktops, on phones only once the frame rate has room
+POST=createPost(renderer,scene,camera);resize();POST.set(!window.matchMedia('(pointer:coarse)').matches);let postT=0;
 const GRASS_QMAX=window.matchMedia('(pointer:coarse)').matches?1:2;let grassQ=GRASS_QMAX;
 function setGrassQ(q){grassQ=q;if(W&&W.grass)W.grass.build(world,q)}
 const ROAD=10,HOVER=0.42,CUT_H=0.40,CS=2,OC=4,CHUNK=32;
@@ -324,7 +332,7 @@ async function finishWorld(B,route,start,extra){
       for(const r of B.mapRects){if(r.c!=='r')continue;const qx=clamp(x,r.x-r.sx/2,r.x+r.sx/2),qz=clamp(z,r.z-r.sz/2,r.z+r.sz/2),d=(x-qx)**2+(z-qz)**2;if(d<bd){bd=d;bx=qx;bz=qz}}
       return bd<1e17?[bx,bz]:null};
     var plates=[];
-    const hm=new THREE.Mesh(buildHouses(B.houses,{hAt,roadNear,rnd:B.rnd,plates}),FACADE);hm.geometry._own=true;hm.castShadow=true;hm.receiveShadow=true;world.add(hm);
+    const hm=new THREE.Mesh(buildHouses(B.houses,{hAt,roadNear,rnd:B.rnd,plates}),FACADE);hm.geometry._own=true;hm.geometry.computeBoundsTree();hm.raycast=acceleratedRaycast;B.houseMesh=hm;hm.castShadow=true;hm.receiveShadow=true;world.add(hm);
   }
   // street name signs and house numbers
   {const lab=buildLabels(B.streets,typeof plates!=='undefined'?plates:[],{hAt,lift:TER?0.12:0.045});if(lab)world.add(lab)}
@@ -338,7 +346,7 @@ async function finishWorld(B,route,start,extra){
   if(B.snowline<1e8&&(TER?TER.base+tHi:0)>B.snowline)gf.clear(minX,maxX,minZ,maxZ,(x,z)=>B.snowAt(x,z));
   if(TER&&TER.sea>tLo)gf.clear(minX,maxX,minZ,maxZ,(x,z)=>hAt(x,z)<TER.sea);
   gf.snapshot();
-  const w=Object.assign({seed:B.key,obs,beds,flowers,trees,bushes,hedges,fences,minX,maxX,minZ,maxZ,
+  const w=Object.assign({houseMesh:B.houseMesh||null,seed:B.key,obs,beds,flowers,trees,bushes,hedges,fences,minX,maxX,minZ,maxZ,
     ogrid:B.ogrid,ox:B.ox,oz:B.oz,onx:B.onx,onz:B.onz,grass:gf,n:gf.cells,totalArea:gf.cells*GCELL*GCELL},extra||{});
   W=w;resetCounters();setAtmo(B.snowline<1e8&&!!TER&&TER.base+terRelief()+Math.min(...TER.heights)>B.snowline);
   gf.uniforms.uDry.value=GROUND_U.uGDry.value=B.zone==='dry'?0.75:B.zone==='desert'?0.5:0;
@@ -1206,7 +1214,7 @@ function physics(dt,inp){
   {const gH=hAt(P.x,P.z),out=P.x<W.minX-60||P.x>W.maxX+60||P.z<W.minZ-60||P.z>W.maxZ+60;
     if(P.y<gH-3||out||!isFinite(P.y)){console.warn('hoverklipp: board rescued',{x:+P.x.toFixed(1),y:+P.y.toFixed(1),z:+P.z.toFixed(1),ground:+gH.toFixed(1),place:W.label});
       const sp=safePos||{x:W.start.x,z:W.start.z,h:P.h};Phys.placeBoard(sp.x,sp.z,sp.h,curShape,hAt(sp.x,sp.z));stuckT=0;kickT=-1;airT=null;toast('Tillbaka på banan')}}
-  if(impact>11&&!bail)startBail();   // a hard knock (over 11 m/s lost at once) throws you off
+  if(impact>GT.knock&&!bail)startBail();   // a hard knock (over 11 m/s lost at once) throws you off
   // tricks: integrate rotation while airborne, judge the landing
   // flips only after the throttle has been released once in the air, so holding W over a ramp does not flip you
   if(!P.grounded){if(!airT)airT={yaw:0,pitch:0,t:0,armed:false};if(inp.thr===0)airT.armed=true;airT.yaw+=P.wy*dt;airT.pitch+=P.wr*dt;airT.t+=dt}
@@ -1303,7 +1311,7 @@ let airT=null;
 function landTrick(a){
   const spins=Math.round(Math.abs(a.yaw)/Math.PI),flips=Math.round(a.pitch/(Math.PI*2));
   const flipOk=Math.abs(a.pitch-flips*Math.PI*2)<1.1;
-  {const up0=1-2*(P.q.x*P.q.x+P.q.z*P.q.z);if(up0<0.5||Math.abs(a.pitch-flips*Math.PI*2)>1.7){startBail();return}}
+  {const up0=1-2*(P.q.x*P.q.x+P.q.z*P.q.z);if(up0<GT.landTilt||Math.abs(a.pitch-flips*Math.PI*2)>1.7){startBail();return}}
   if(!spins&&!flips){if(a.t>1.4){W.trickPts=(W.trickPts||0)+Math.round(a.t*40);toast('Stor luft! +'+Math.round(a.t*40))}return}
   const upY=1-2*(P.q.x*P.q.x+P.q.z*P.q.z),sp=Math.hypot(P.vx,P.vz);
   let off=Math.abs(Math.atan2(Math.sin(Math.atan2(P.vx,P.vz)-P.h),Math.cos(Math.atan2(P.vx,P.vz)-P.h)));
@@ -1958,6 +1966,9 @@ function updateRingMark(nx){
 initMinimap(store);
 let booted=false;whileBuilding(()=>buildWorld($('seed').value)).then(()=>{placePlayer();renderWorldPick();showBest();refreshTiers();return initNet()}).then(()=>{renderWorldPick();showBest();if(currentKey()!==W.seed)return prepareWorld(currentKey(),true)}).finally(()=>{booted=true});
 let benchLock=false,benchDrive=null;
+// game-side tuning values (see src/dev/tune.js): knock that throws you off (m/s), lowest board uprightness on landing
+const GT={knock:11,landTilt:0.5};
+if(/[?&]tune=1/.test(location.search))import('./dev/tune.js').then(m=>m.openTuning(GT));
 // level-of-detail centre: where the sun's shadow box is (around the player and a bit ahead), the map centre in the menu
 function lodTick(force){if(!W||!W.lods)return;const menu=state==='menu';lodUpdate(W.lods,menu?0:P.x+Math.sin(P.h)*25,menu?0:P.z+Math.cos(P.h)*25,force)}
 let last=performance.now(),fovNow=62,farOn=null;const perf={acc:0,n:0,win:0,fps:60,good:0};let showFps=store.get('hk-fps')!=='0';
@@ -1971,8 +1982,8 @@ function frame(t){
   perf.acc+=rawDt;perf.n++;perf.win+=rawDt;
   if(perf.win>=0.5){const avg=perf.acc/perf.n;perf.fps=Math.round(1/avg);perf.acc=0;perf.n=0;perf.win=0;
     if(state==='menu'||benchLock){perf.good=0}
-    else if(avg>1/52){perf.good=0;if(shadowLvl>0)setShadowLvl(shadowLvl-1);else if(grassQ>0)setGrassQ(grassQ-1);else if(prNow>PR_FLOOR){prNow=Math.max(PR_FLOOR,prNow-0.25);renderer.setPixelRatio(prNow);resize()}}
-    else if(avg<1/57.5){perf.good++;if(perf.good>=8){perf.good=0;if(prNow<PR_CAP){prNow=Math.min(PR_CAP,prNow+0.25);renderer.setPixelRatio(prNow);resize()}else if(grassQ<GRASS_QMAX)setGrassQ(grassQ+1);else if(shadowLvl<SHADOW_MAX)setShadowLvl(shadowLvl+1)}}
+    else if(avg>1/52){perf.good=0;if(POST.on&&t-postT>8000){POST.set(false);postT=t}else if(shadowLvl>0)setShadowLvl(shadowLvl-1);else if(grassQ>0)setGrassQ(grassQ-1);else if(prNow>PR_FLOOR){prNow=Math.max(PR_FLOOR,prNow-0.25);renderer.setPixelRatio(prNow);resize()}}
+    else if(avg<1/57.5){perf.good++;if(perf.good>=8){perf.good=0;if(prNow<PR_CAP){prNow=Math.min(PR_CAP,prNow+0.25);renderer.setPixelRatio(prNow);resize()}else if(grassQ<GRASS_QMAX)setGrassQ(grassQ+1);else if(shadowLvl<SHADOW_MAX)setShadowLvl(shadowLvl+1);else if(!POST.on&&t-postT>8000){POST.set(true);postT=t}}}
     else perf.good=0;
     if(showFps)$('fps').textContent=perf.fps+' fps';}
   const playing=state==='race'||state==='free'||state==='rec';
@@ -2057,7 +2068,11 @@ function frame(t){
   }else{
     const hT=!P.grounded&&sp>3?Math.atan2(P.vx,P.vz):P.h;let dh=hT-camH;dh=Math.atan2(Math.sin(dh),Math.cos(dh));camH+=dh*Math.min(1,4*dt);
     const cx=Math.sin(camH),cz=Math.cos(camH),dist=5.3+sp*0.03,hgt=2.25+sp*0.012;
-    const tx=P.x-cx*dist,ty=P.y+hgt,tz=P.z-cz*dist,k=1-Math.exp(-7*dt);
+    let tx=P.x-cx*dist,ty=P.y+hgt,tz=P.z-cz*dist,k=1-Math.exp(-7*dt);
+    // a house between the rider and the camera: move the camera in front of it (fast, so it never shows the inside)
+    if(W.houseMesh){camRay.ray.origin.set(P.x,P.y+1.3,P.z);camRay.ray.direction.set(tx-P.x,ty-P.y-1.3,tz-P.z);const L=camRay.ray.direction.length();camRay.ray.direction.multiplyScalar(1/L);camRay.far=L+0.4;
+      const hit=camRay.intersectObject(W.houseMesh,false)[0];if(hit){const d=Math.max(0.6,hit.distance-0.4);tx=P.x+camRay.ray.direction.x*d;ty=P.y+1.3+camRay.ray.direction.y*d;tz=P.z+camRay.ray.direction.z*d;k=1-Math.exp(-25*dt)}}
+    if(W.heightAt)ty=Math.max(ty,W.heightAt(tx,tz)+0.6);
     camera.position.x+=(tx-camera.position.x)*k;camera.position.y+=(ty-camera.position.y)*k;camera.position.z+=(tz-camera.position.z)*k;
     shake*=Math.exp(-6*dt);
     camera.position.x+=(Math.random()-0.5)*shake;camera.position.y+=(Math.random()-0.5)*shake;
@@ -2093,7 +2108,7 @@ function frame(t){
   sky.position.copy(camera.position);
   if(state==='menu'||state==='garage')placeSun(state==='garage'?P.x:0,0,state==='garage'?P.z:0);else placeSun(P.x+Math.sin(P.h)*25,P.gy,P.z+Math.cos(P.h)*25);
   lodTick();
-  {const endR=Perf.mark('render');renderer.render(scene,camera);endR()}
+  {const endR=Perf.mark('render');if(POST.on&&!benchLock)POST.render(dt);else renderer.render(scene,camera);endR()}
   Perf.frameEnd(renderer,rawDt);
 }
 requestAnimationFrame(frame);
@@ -2101,7 +2116,7 @@ requestAnimationFrame(frame);
 if(/[?&]perf=1/.test(location.search)){Perf.enableGpu(renderer);Perf.showOverlay(()=>({träd:W&&W.trees?W.trees.length:0,kroppar:Phys.colliderCount(),skugga:shadowLvl,gräs:grassQ,pr:prNow}))}
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&AC)AC.suspend();else if(AC&&state!=='menu')AC.resume()});
 // debugging in development mode
-if(import.meta.env.DEV)window.__hk={P,get W(){return W},get state(){return state},keys,Phys,get shape(){return curShape},cfg,renderer,sun,scene,camera,RIDER,board,startBail,get bail(){return bail}};
+if(import.meta.env.DEV)window.__hk={P,get W(){return W},get state(){return state},keys,Phys,get shape(){return curShape},cfg,renderer,sun,scene,camera,RIDER,board,startBail,get bail(){return bail},get POST(){return POST},unlockBench(){benchLock=false}};
 // dev only: benchmark. Builds a saved place from tests/fixtures/<name>.json with fixed settings, renders
 // two fixed views for exact counts, then rides on autopilot along the generated route and records every frame.
 if(import.meta.env.DEV)window.__hkBench=async(name,rideSec=8,steps=480)=>{

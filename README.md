@@ -27,6 +27,9 @@ Project notes for contributors (and for Claude Code) are in `CLAUDE.md`; rules, 
 ## Credits
 - Physics: [Rapier](https://rapier.rs) by Dimforge — Apache License 2.0
 - 3D rendering: [three.js](https://threejs.org) — MIT License
+- Ambient occlusion and anti-aliasing: [postprocessing](https://github.com/pmndrs/postprocessing) by pmndrs — zlib License; [N8AO](https://github.com/N8python/n8ao) by N8python — CC0
+- Camera wall test: [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) by Garrett Johnson — MIT License
+- Tuning panel (?tune=1): [lil-gui](https://github.com/georgealways/lil-gui) — MIT License (ships with three.js)
 - Installable app and offline start: [Workbox](https://developer.chrome.com/docs/workbox) via [vite-plugin-pwa](https://vite-pwa-org.netlify.app) — MIT License
 - GPU timing in the performance overlay: [stats-gl](https://github.com/RenaudRohlinger/stats-gl) by Renaud Rohlinger — MIT License
 - Map data: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors — ODbL. Place search by [Nominatim](https://nominatim.org), data via the [Overpass API](https://overpass-api.de).

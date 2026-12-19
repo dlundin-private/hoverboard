@@ -16,6 +16,14 @@ const ACC = 17;                  // motor acceleration from standstill, m/s²
 const GRIP = 5;                  // lateral grip on the ground, 1/s
 // stiff, critically damped hover springs: a tight, modern board, not a rowing boat
 const SPRING_HZ = 5.5, SPRING_ZETA = 1.05;
+// The feel of the board, adjustable while riding (?tune=1, see src/dev/tune.js). The constants above
+// are the defaults; stepBoard reads these.
+export const TUNE = {
+  springHz: SPRING_HZ, springZeta: SPRING_ZETA, hover: HOVER, hoverIdle: HOVER_IDLE,
+  acc: ACC, brake: 28, uphillAssist: 0.7, drag: DRAG, roll: ROLL, grip: GRIP, aLat: A_LAT,
+  kickV: KICK_V, jumpV: JUMP_V, softKnock: 0.33,
+};
+export const TUNE_DEFAULTS = { ...TUNE };
 const RAY_LEN = 1.6;
 const RAY_UP = 0.6;              // the rays start this high above the board, so they see a ramp even when the edge touches it
 
@@ -236,10 +244,10 @@ export function stepBoard(dt, ctl, out) {
   _v.set(lv.x, lv.y, lv.z); _w.set(av.x, av.y, av.z);
 
   // hover springs
-  const kTot = MASS * (2 * Math.PI * SPRING_HZ) ** 2, k = kTot / 4;
-  const c = 2 * SPRING_ZETA * Math.sqrt(kTot * MASS) / 4;
+  const kTot = MASS * (2 * Math.PI * TUNE.springHz) ** 2, k = kTot / 4;
+  const c = 2 * TUNE.springZeta * Math.sqrt(kTot * MASS) / 4;
   // the board rises from idle height to full hover height as it picks up speed
-  const hsp = Math.min(1, Math.hypot(_v.x, _v.z) / 6), hov = HOVER_IDLE + (HOVER - HOVER_IDLE) * hsp * hsp * (3 - 2 * hsp);
+  const hsp = Math.min(1, Math.hypot(_v.x, _v.z) / 6), hov = TUNE.hoverIdle + (TUNE.hover - TUNE.hoverIdle) * hsp * hsp * (3 - 2 * hsp);
   const rest = hov + (MASS * GRAVITY) / kTot;
   let hits = 0, gsum = 0; _n.set(0, 0, 0);
   const down = { x: -_up.x, y: -_up.y, z: -_up.z };
@@ -298,37 +306,37 @@ export function stepBoard(dt, ctl, out) {
   let F = 0;
   // The motor: pulls less the closer it gets to top speed (like an electric motor) and gives nothing above it.
   // Without throttle only air drag and a little hover friction act, so the board glides.
-  const need = (v) => DRAG * v * v + ROLL * MASS * v;
+  const need = (v) => TUNE.drag * v * v + TUNE.roll * MASS * v;
   const vf = Math.max(0, fs);
-  if (vf >= KICK_V * 0.85 && (ctl.thr > 0 || ctl.boosting)) {
+  if (vf >= TUNE.kickV * 0.85 && (ctl.thr > 0 || ctl.boosting)) {
     const vtop = ctl.boosting ? base + ctl.bTop : base;
-    const a0 = (ctl.thr > 0 ? ACC * ctl.thr : 0) + (ctl.boosting ? ctl.bAcc : 0);
+    const a0 = (ctl.thr > 0 ? TUNE.acc * ctl.thr : 0) + (ctl.boosting ? ctl.bAcc : 0);
     if (vf < vtop) F = need(vf) + MASS * a0 * (1 - vf / vtop);
     // uphill the motor takes 70 % of gravity's braking, so ramps and slopes do not eat all the speed
-    if (f.y > 0) F += 0.7 * MASS * GRAVITY * f.y * Math.max(ctl.thr, ctl.boosting ? 1 : 0);
-  } else if (ctl.thr < 0) F = fs > 1 ? 28 * MASS * ctl.thr : (fs > -8 ? 9 * MASS * ctl.thr : 0);
+    if (f.y > 0) F += TUNE.uphillAssist * MASS * GRAVITY * f.y * Math.max(ctl.thr, ctl.boosting ? 1 : 0);
+  } else if (ctl.thr < 0) F = fs > 1 ? TUNE.brake * MASS * ctl.thr : (fs > -8 ? 9 * MASS * ctl.thr : 0);
   if (!grounded) F *= 0.15;
   let ix = f.x * F * dt, iy = f.y * F * dt, iz = f.z * F * dt;
   if (ctl.kickDv && grounded) { ix += f.x * MASS * ctl.kickDv; iy += f.y * MASS * ctl.kickDv; iz += f.z * MASS * ctl.kickDv; }
   // air drag and hover friction
   const vm = _v.length();
-  const roll = grounded ? ROLL * MASS : 0;
-  ix -= (DRAG * vm + roll) * _v.x * dt; iz -= (DRAG * vm + roll) * _v.z * dt; iy -= DRAG * vm * _v.y * dt;
+  const roll = grounded ? TUNE.roll * MASS : 0;
+  ix -= (TUNE.drag * vm + roll) * _v.x * dt; iz -= (TUNE.drag * vm + roll) * _v.z * dt; iy -= TUNE.drag * vm * _v.y * dt;
   // lateral grip allows a little drift
-  if (grounded) { const g = -MASS * lat * (1 - Math.exp(-GRIP * dt)); ix += _right.x * g; iy += _right.y * g; iz += _right.z * g; }
+  if (grounded) { const g = -MASS * lat * (1 - Math.exp(-TUNE.grip * dt)); ix += _right.x * g; iy += _right.y * g; iz += _right.z * g; }
   b.applyImpulse({ x: ix, y: iy, z: iz }, true);
 
   // jump
   let jumped = false;
   if (ctl.jump && grounded) {
-    const v = b.linvel(); b.setLinvel({ x: v.x, y: Math.max(v.y, 0) + JUMP_V, z: v.z }, true); jumped = true;
+    const v = b.linvel(); b.setLinvel({ x: v.x, y: Math.max(v.y, 0) + TUNE.jumpV, z: v.z }, true); jumped = true;
   }
 
   // steering: yaw rate around the ground normal
   // On the ground the turn is limited by how much lateral acceleration a carve can take (a = v·ω),
   // so at high speed the turn gets wide. In the air the rider can rotate the board freely (the velocity does not follow).
   const vabs = Math.abs(fs);
-  const turn = Math.min(2.6 * ctl.turn * (0.4 + 0.6 * Math.min(1, vabs / 3)), A_LAT * ctl.turn / Math.max(1, vabs)) * (fs < -0.5 ? -1 : 1);
+  const turn = Math.min(2.6 * ctl.turn * (0.4 + 0.6 * Math.min(1, vabs / 3)), TUNE.aLat * ctl.turn / Math.max(1, vabs)) * (fs < -0.5 ? -1 : 1);
   const target = grounded ? -ctl.steer * turn : -ctl.steer * 3.2;
   const wn = _w.dot(n);
   _w.addScaledVector(n, (target - wn) * Math.min(1, 12 * dt));
@@ -378,7 +386,7 @@ export function stepBoard(dt, ctl, out) {
   if (impact > 0) {
     let hard = false, any = false;
     world.contactPairsWith(S.col, (c2) => { if (S.groundCol && c2.handle === S.groundCol.handle) return; any = true; const o = S.cutMap.get(c2.handle); if (!o || (o.kind !== 'hedge' && o.kind !== 'bush')) hard = true; });
-    if (any && !hard) impact *= 0.33;
+    if (any && !hard) impact *= TUNE.softKnock;
   }
 
   // mirror out
