@@ -78,7 +78,8 @@ export function buildPhysics(W, terrain) {
   }
 
   // walls around the world
-  const m = 9, x0 = W.minX - m, x1 = W.maxX + m, z0 = W.minZ - m, z1 = W.maxZ + m;
+  // last-resort walls well past the edge; the game pushes the board back softly before it gets here
+  const m = 70, x0 = W.minX - m, x1 = W.maxX + m, z0 = W.minZ - m, z1 = W.maxZ + m;
   // tall enough to cover the whole terrain: on a mountain the ground can be hundreds of metres above zero
   let lo = 0, hi = 0; if (terrain) for (const v of terrain.heights) { if (v < lo) lo = v; if (v > hi) hi = v; }
   const wy = (lo + hi) / 2, whh = (hi - lo) / 2 + 60;

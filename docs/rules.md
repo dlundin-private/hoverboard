@@ -59,7 +59,7 @@ Customisation: shape, deck colour, pattern (plain, stripe, flames, tiger, checks
 - Iceland and the Faroes have no wild forest, mossy ground and black sand; mapped sand counts as desert only south of 45°.
 - City walls (barrier=city_wall) are 9 m high and 2.4 m thick.
 - In winter, broadleaf trees and birches in temperate and northern zones are bare (own species meshes). Places with snow get a clearly blue sky and haze so white mountains stand out.
-- Map-edge walls cover the whole terrain height. If the board still ends up under the ground or more than 30 m outside the map, it is put back on the last safe spot (logged in the console).
+- Map edge: no invisible wall. A shimmering curtain shows the edge as you get close, and past it a soft spring pushes the board back in. Hard walls stand 70 m further out as a last resort. If the board ends up under the ground or more than 60 m outside the map, it is put back on the last safe spot (logged in the console).
 - Winter (December-March in the north, June-September in the south, or chosen in the menu): snow above a snow line from latitude (everywhere north of 64°, above about 900 m at 45-55°). Snow hides the grass, whitens trees and roofs, and the board throws powder.
 
 ## Labels

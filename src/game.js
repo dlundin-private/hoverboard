@@ -279,8 +279,23 @@ function newBuilder(key,minX,maxX,minZ,maxZ){
   return B;
 }
 
+// The map edge: a shimmering curtain that follows the ground and shows up as you get close
+const EDGE_U={uT:{value:0},uP:{value:new THREE.Vector3()}};
+const EDGE_MAT=new THREE.ShaderMaterial({uniforms:EDGE_U,transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,fog:false,
+  vertexShader:'attribute float aV;varying float vV;varying vec3 vW;void main(){vV=aV;vec4 w=modelMatrix*vec4(position,1.0);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}',
+  fragmentShader:'uniform float uT;uniform vec3 uP;varying float vV;varying vec3 vW;void main(){float near=1.0-smoothstep(10.0,60.0,distance(vW.xz,uP.xz));'+
+    'float band=0.55+0.45*sin((vW.x+vW.z)*0.35+vV*9.0-uT*3.0);float grid=smoothstep(0.92,1.0,abs(sin(vV*28.0-uT*1.5)));'+
+    'float a=(0.12+0.5*grid+0.25*band)*(1.0-vV)*near*smoothstep(0.0,0.08,vV+0.02);gl_FragColor=vec4(vec3(0.35,0.85,1.0)*a,a);}'});
+function edgeCurtain(minX,maxX,minZ,maxZ){
+  const pos=[],av=[],idx=[],H=11,st=4;const pts=[];
+  const side=(ax,az,bx,bz)=>{const L=Math.hypot(bx-ax,bz-az),n=Math.max(1,Math.round(L/st));for(let i=0;i<n;i++)pts.push([ax+(bx-ax)*i/n,az+(bz-az)*i/n])};
+  side(minX,minZ,maxX,minZ);side(maxX,minZ,maxX,maxZ);side(maxX,maxZ,minX,maxZ);side(minX,maxZ,minX,minZ);pts.push(pts[0]);
+  pts.forEach(([x,z],i)=>{const y=hAt(x,z);pos.push(x,y-1,z,x,y+H,z);av.push(0,1);if(i){const a=(i-1)*2;idx.push(a,a+1,a+2,a+1,a+3,a+2)}});
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('aV',new THREE.Float32BufferAttribute(av,1));g.setIndex(idx);g._own=true;
+  const m=new THREE.Mesh(g,EDGE_MAT);m.frustumCulled=false;m.renderOrder=5;return m}
 function finishWorld(B,route,start,extra){
   const{minX,maxX,minZ,maxZ,rnd,R,obs,beds,flowers,trees,bushes,hedges,fences,regions}=B;
+  world.add(edgeCurtain(minX,maxX,minZ,maxZ));
   for(const b of B.batches.values()){
     const im=new THREE.InstancedMesh(b.geom,b.mat,b.list.length);
     b.list.forEach((p,i)=>{D.position.set(p[0],p[1],p[2]);D.rotation.set(0,p[6],0);D.scale.set(p[3],p[4],p[5]);D.updateMatrix();im.setMatrixAt(i,D.matrix)});
@@ -1081,8 +1096,13 @@ function physics(dt,inp){
     if(P.cuts.length){for(const o of P.cuts)cutObstacle(o);Phys.setPlanarVel(P.vx,P.vz)}
   }
   P.landed=landed;P.jumped=jumped;P.impact=impact;
+  // Map edge: past it, a spring pushes the board back in and damps its outward speed (no hard wall)
+  {const over=(v,lo,hi)=>v<lo?v-lo:v>hi?v-hi:0,ox=over(P.x,W.minX,W.maxX),oz=over(P.z,W.minZ,W.maxZ);
+    if(ox||oz){let vx=P.vx,vz=P.vz;const k=dt*6;
+      if(ox&&vx*ox>0)vx-=vx*Math.min(1,k);if(oz&&vz*oz>0)vz-=vz*Math.min(1,k);vx-=ox*dt*9;vz-=oz*dt*9;
+      Phys.setPlanarVel(vx,vz);P.vx=vx;P.vz=vz;if(!edgeTold){edgeTold=true;toast('Kartans kant')}}else if(edgeTold&&Math.abs(ox)+Math.abs(oz)===0&&P.x>W.minX+10&&P.x<W.maxX-10&&P.z>W.minZ+10&&P.z<W.maxZ-10)edgeTold=false}
   // Safety net: under the ground (fell through the terrain) or past the map edge, put the board back
-  {const gH=hAt(P.x,P.z),out=P.x<W.minX-30||P.x>W.maxX+30||P.z<W.minZ-30||P.z>W.maxZ+30;
+  {const gH=hAt(P.x,P.z),out=P.x<W.minX-60||P.x>W.maxX+60||P.z<W.minZ-60||P.z>W.maxZ+60;
     if(P.y<gH-3||out||!isFinite(P.y)){console.warn('hoverklipp: board rescued',{x:+P.x.toFixed(1),y:+P.y.toFixed(1),z:+P.z.toFixed(1),ground:+gH.toFixed(1),place:W.label});
       const sp=safePos||{x:W.start.x,z:W.start.z,h:P.h};Phys.placeBoard(sp.x,sp.z,sp.h,curShape,hAt(sp.x,sp.z));stuckT=0;kickT=-1;airT=null;toast('Tillbaka på banan')}}
   if(impact>9&&!bail)startBail();
@@ -1809,7 +1829,9 @@ function updateRingMark(nx){
 initMinimap(store);
 buildWorld($('seed').value);placePlayer();renderWorldPick();showBest();refreshTiers();initNet().then(()=>{renderWorldPick();showBest();if(currentKey()!==W.seed)prepareWorld(currentKey(),true)});
 let last=performance.now(),fovNow=62,farOn=null;const perf={acc:0,n:0,win:0,fps:60,good:0};let showFps=store.get('hk-fps')!=='0';
+let edgeTold=false;
 function frame(t){
+  EDGE_U.uT.value=t/1000;EDGE_U.uP.value.set(P.x,0,P.z);
   requestAnimationFrame(frame);
   const rawDt=(t-last)/1000,dt=Math.min(0.033,rawDt);last=t;
   perf.acc+=rawDt;perf.n++;perf.win+=rawDt;
