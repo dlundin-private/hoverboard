@@ -18,7 +18,7 @@ The original prototype is `docs/prototyp/hoverklipp.html`: a single ~1,700-line 
 - Two edges to choose from: Rakblad (strong boost, does not cut fences) and Laser (cuts fences and thick trees at lower speed, weak boost). The laser must be clearly visible.
 - First and third person, switchable while playing.
 - No Cloudflare.
-- Never fetch anything from servers or services in Russia, China, Iran, Israel or North Korea (decided 2026-12-19; maps.mail.ru was removed from the Overpass mirrors). Check where a new external host runs before adding it. Current hosts: Overpass (overpass-api.de, z.overpass-api.de in FI/DE; overpass.kumi.systems, overpass.private.coffee in AT), Nominatim (OSMF via Fastly), AWS S3 elevation tiles (US), Google Fonts, Supabase (database in Ireland, API fronted by Cloudflare - conflicts with the rule above, see plan).
+- Never fetch anything from servers or services in Russia, China, Iran, Israel or North Korea (decided 2026-12-19; maps.mail.ru was removed from the Overpass mirrors). Check where a new external host runs before adding it. Current hosts: Overpass (overpass-api.de, z.overpass-api.de in FI/DE; overpass.kumi.systems, overpass.private.coffee in AT), Nominatim (OSMF via Fastly), AWS S3 elevation tiles (US), Google Fonts, Supabase (database in Ireland, API fronted by Cloudflare; Daniel chose to keep Supabase anyway on 2026-12-19, an accepted exception to the no-Cloudflare rule).
 - Published with GitHub Pages via Actions (`.github/workflows/pages.yml`) from `main` to https://hoverklipp.chandler.se. The domain is set in the repo's Pages settings, not with a CNAME file.
 - Realistic physics with Rapier (decided 2026-12-19): the board is a rigid body on four stiff hover springs with inertia, real air drag and weight on slopes. It should feel like a tight, modern board, not a boat.
 - The rider stands sideways like on a snowboard or skateboard, kicks to get going, then rides on weight control (front foot = faster, back foot = brake). At speed, turns are wide (a 90° turn needs a jump) and the rider leans into carves; the inner hand can brush through tall grass.
@@ -35,6 +35,8 @@ The original prototype is `docs/prototyp/hoverklipp.html`: a single ~1,700-line 
 - `src/board/rider.js` the rider skeleton and animation.
 - `src/world/places.js` place search, OSM fetch (Overpass, with mirrors and retries) and elevation; `src/world/gardens.js` fills in plots, hedges, fences, bushes and trees OSM lacks; `src/world/buildings.js` houses with roofs, windows and doors.
 - `src/ui/minimap.js` the minimap; `src/ui/editor.js` the track editor (map mode and GPS mode).
+- `src/world/trees.js` tree species (broadleaf, spruce, pine, birch, palm, cactus), climate zones (desert, dry, tropic, temperate, north, arctic) and the tree line; `src/world/textures.js` generated surface textures.
+- In dev mode `window.__hkTour(placeName)` fetches a real place without saving or sharing it, and `window.__hkView('over'|'ground'|'trees')` frames it for inspection.
 - `src/net/backend.js` Supabase calls; the network layer in `src/game.js` ("shared courses and leaderboards") turns rows into tracks in local metres and computes leaderboards from runs.
 - In dev mode `window.__hk` exposes state for debugging, and `window.__hkCam = (camera, board) => {...}` can override the camera for inspection shots.
 

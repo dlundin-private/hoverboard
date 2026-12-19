@@ -150,7 +150,7 @@ export function fillGardens(B, ctx) {
     const nt = 1 + Math.floor(rnd() * 3);
     for (let t = 0, n = 0; t < nt * 6 && n < nt; t++) {
       const { u, v, xy } = inPlot(1.5); if (nearHouse(u, v, 2.2)) continue;
-      if (!B.rectFree(xy[0], xy[0], xy[1], xy[1], 1.6)) continue; B.tree(xy[0], xy[1], rnd() < 0.3 ? R(1.05, 1.4) : R(0.75, 1.0)); n++;
+      if (!B.rectFree(xy[0], xy[0], xy[1], xy[1], 1.6)) continue; B.tree(xy[0], xy[1], rnd() < 0.3 ? R(1.05, 1.4) : R(0.75, 1.0), false, 'garden'); n++;
     }
     if (rnd() < 0.4) {
       for (let t = 0; t < 6; t++) {
@@ -162,7 +162,17 @@ export function fillGardens(B, ctx) {
     }
   });
 
-  // open ground that no plot owns: sparser tall grass, the odd tree and bush
+  // built-up land: 24 m cells with a building or a road, widened by 48 m. Open land further out is "wild".
+  const CC = 24, cw = Math.ceil((maxX - minX) / CC) + 1, ch = Math.ceil((maxZ - minZ) / CC) + 1, built = new Uint8Array(cw * ch);
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) if (kind[j * nx + i] === BLD) built[Math.floor(j * CELL / CC) * cw + Math.floor(i * CELL / CC)] = 1;
+  // only roads for cars count as built-up, not footpaths and trails
+  for (const r of ctx.driveRoads || ctx.roads) for (let k = 1; k + 3 < r.length; k += 2) { const L = Math.hypot(r[k + 2] - r[k], r[k + 3] - r[k + 1]); for (let d = 0; d <= L; d += CC / 2) { const x = r[k] + (r[k + 2] - r[k]) * d / (L || 1), z = r[k + 1] + (r[k + 3] - r[k + 1]) * d / (L || 1), i = Math.floor((x - minX) / CC), j = Math.floor((z - minZ) / CC); if (i >= 0 && j >= 0 && i < cw && j < ch) built[j * cw + i] = 1; } }
+  const nearBuilt = new Uint8Array(cw * ch);
+  for (let j = 0; j < ch; j++) for (let i = 0; i < cw; i++) if (built[j * cw + i]) for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) { const a = i + di, b = j + dj; if (a >= 0 && b >= 0 && a < cw && b < ch) nearBuilt[b * cw + a] = 1; }
+  const isWild = (x, z) => !nearBuilt[Math.floor((z - minZ) / CC) * cw + Math.floor((x - minX) / CC)];
+
+  // open ground that no plot owns: tall grass with the odd tree and bush; in the wild of forest
+  // climates (north, arctic, tropic) it becomes woodland instead, as it usually is in reality
   const fields = []; let fieldA = 0; const BS = 12;
   for (let z = minZ; z < maxZ - BS; z += BS) for (let x = minX; x < maxX - BS; x += BS) {
     let free = 0;
@@ -170,9 +180,15 @@ export function fillGardens(B, ctx) {
       const k = at(x + (a + 0.5) * BS / 3, z + (b + 0.5) * BS / 3); if (k >= 0 && kind[k] === FREE && owner[k] < 0) free++;
     }
     if (free < 8) continue;
+    if (ctx.woodland && isWild(x + BS / 2, z + BS / 2) && (B.treeBudget ?? 1e9) > 0) {
+      const n = ctx.woodland === 'jungle' ? 6 : 4;
+      for (let t = 0; t < n * 2; t++) { const px = x + R(1, BS - 1), pz = z + R(1, BS - 1); if (!B.rectFree(px, px, pz, pz, 1.1)) continue; const c0 = B.trees.length; B.tree(px, pz, R(0.7, 1.4), false, 'forest'); if (B.trees.length > c0 && B.treeBudget != null) B.treeBudget--; }
+      if (rnd() < 0.3) { const px = x + R(2, BS - 2), pz = z + R(2, BS - 2); if (B.rectFree(px, px, pz, pz, 1.2)) B.bush(px, pz); }
+      continue;
+    }
     fields.push({ x0: x, x1: x + BS, z0: z, z1: z + BS }); fieldA += BS * BS;
     const r = rnd();
-    if (r < 0.1) { const px = x + R(2, BS - 2), pz = z + R(2, BS - 2); if (B.rectFree(px, px, pz, pz, 2)) B.tree(px, pz, R(0.8, 1.5)); }
+    if (r < 0.1) { const px = x + R(2, BS - 2), pz = z + R(2, BS - 2); if (B.rectFree(px, px, pz, pz, 2)) B.tree(px, pz, R(0.8, 1.5), false, 'open'); }
     else if (r < 0.18) { const px = x + R(2, BS - 2), pz = z + R(2, BS - 2); if (B.rectFree(px, px, pz, pz, 1.4)) B.bush(px, pz); }
   }
   return { plots, plotA, fields, fieldA, houses: houses.length };

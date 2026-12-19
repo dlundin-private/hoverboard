@@ -49,6 +49,13 @@ Speed lost per cut: bush 7 %, hedge 6 %, fence 8 %, small tree 14 %, big tree 22
 
 Customisation: shape, deck colour, pattern (plain, stripe, flames, tiger, checks, carbon), blade and glow colour, suit.
 
+## Climate, forests and seasons
+- Climate zone from latitude, known dry regions and land cover: desert, dry (Mediterranean-type), tropic, temperate, north (55°+), arctic (66°+). It sets the ground colour, tree species, house styles and grass colour (straw in dry places).
+- Tree line from latitude (about 900 m at 60°, 2100 m at 45°); above it fell, then rock, then snow.
+- Forests: about one tree per 28 m² of OSM forest, species by zone and leaf_type, up to 12 000 trees per place; no tall grass under the canopy. Open land far from houses and car roads becomes woodland in forest climates (north, arctic, tropic, temperate mountains above 700 m).
+- Water: multipolygon rings are joined from their parts, inner rings (islands) are land; the sea is flood-filled from coastlines (water on the right-hand side) inside the fetched area, and the terrain is lowered to sea level there.
+- Winter (December-March in the north, June-September in the south, or chosen in the menu): snow above a snow line from latitude (everywhere north of 64°, above about 900 m at 45-55°). Snow hides the grass, whitens trees and roofs, and the board throws powder.
+
 ## Labels
 - Street names are painted discreetly on the road (in a lane, every 90 m); house numbers sit on a plaque beside the door. Real places take them from OpenStreetMap (named highways, addr:housenumber on buildings and address nodes); places fetched before 2026-12-19 have none until fetched again. The generated block gets Swedish street names and numbers along each street (odd on one side, even on the other).
 

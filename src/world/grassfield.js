@@ -35,7 +35,7 @@ const COMMON_GLSL = /* glsl */ `
 uniform sampler2D uMask; uniform vec4 uMaskB;      // minX, minZ, 1/width_m, 1/depth_m
 uniform sampler2D uTer; uniform vec4 uTerB; uniform vec2 uTerN; uniform float uHasTer;
 uniform vec3 uCam; uniform float uTime; uniform float uN; uniform float uSp;
-uniform float uR0; uniform float uR1; uniform float uWidth; uniform vec3 uSun;
+uniform float uR0; uniform float uR1; uniform float uWidth; uniform vec3 uSun; uniform float uDry;
 varying vec3 vGCol; varying float vGT;
 float gh(vec2 p){ vec3 q=fract(vec3(p.xyx)*0.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 float vnoise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);
@@ -95,6 +95,8 @@ function bladeMaterial(uniforms, near) {
         vec3 root=mix(vec3(0.05,0.12,0.02),vec3(0.08,0.14,0.02),patchN);
         vec3 tip=mix(vec3(0.22,0.46,0.07),vec3(0.42,0.52,0.10),patchN*patchN);
         vec3 col=mix(root,tip,smoothstep(0.0,1.0,t));
+        // dry climates: straw-coloured grass
+        col=mix(col,mix(vec3(0.22,0.18,0.07),vec3(0.72,0.6,0.3),t)*(0.8+0.4*patchN),uDry);
         vec2 vd=normalize(bp-uCam.xz+1e-4);
         float stripe=dot(vd,vec2(sin(cutDir),cos(cutDir)));
         vec3 lawn=mix(vec3(0.17,0.34,0.06),vec3(0.30,0.50,0.11),0.5+0.5*stripe);
@@ -134,7 +136,7 @@ export class GrassField {
       uMask: { value: this.tex }, uMaskB: { value: new THREE.Vector4(this.x0, this.z0, 1 / (this.w * CELL), 1 / (this.h * CELL)) },
       uTer: { value: terTex }, uTerB: { value: new THREE.Vector4(ter ? ter.x0 : 0, ter ? ter.z0 : 0, ter ? ter.s : 1, 0) },
       uTerN: { value: new THREE.Vector2(ter ? ter.nx : 1, ter ? ter.nz : 1) }, uHasTer: { value: ter ? 1 : 0 },
-      uCam: { value: new THREE.Vector3() }, uTime: { value: 0 }, uSun: { value: new THREE.Vector3(0, 1, 0) },
+      uCam: { value: new THREE.Vector3() }, uTime: { value: 0 }, uSun: { value: new THREE.Vector3(0, 1, 0) }, uDry: { value: 0 },
     };
     this.meshes = [];
   }
