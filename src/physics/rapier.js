@@ -167,8 +167,13 @@ export function placeBoard(x, z, h, shape, gy = 0) {
     const cx = shape.hw * 0.85, cz = shape.hl * 0.8;
     S.corners = [[cx, cz], [-cx, cz], [cx, -cz], [-cx, -cz]].map(([x, z]) => new THREE.Vector3(x, 0, z));
   }
+  // stand on the ground's slope, not level, so no corner starts buried on a steep hill
   _q.setFromAxisAngle(UP, h);
-  b.setTranslation({ x, y: gy + HOVER_IDLE, z }, true);
+  let nx = 0, ny = 1, nz = 0;
+  { const hit = S.world.castRayAndGetNormal(new RAPIER.Ray({ x, y: gy + 5, z }, { x: 0, y: -1, z: 0 }), 20, true, undefined, undefined, S.col, b);
+    if (hit && hit.normal.y > 0.2) { nx = hit.normal.x; ny = hit.normal.y; nz = hit.normal.z; gy = gy + 5 - hit.timeOfImpact; } }
+  _q.premultiply(new THREE.Quaternion().setFromUnitVectors(UP, new THREE.Vector3(nx, ny, nz)));
+  b.setTranslation({ x: x + nx * HOVER_IDLE, y: gy + ny * HOVER_IDLE + 0.05, z: z + nz * HOVER_IDLE }, true);
   b.setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w }, true);
   b.setLinvel({ x: 0, y: 0, z: 0 }, true); b.setAngvel({ x: 0, y: 0, z: 0 }, true);
   S.wasGrounded = true; S.gy = gy;
@@ -204,15 +209,22 @@ export function stepBoard(dt, ctl, out) {
     _r.copy(corner).applyQuaternion(_q); _p.set(t.x + _r.x, t.y + _r.y, t.z + _r.z);
     const o = corner.z > 0 ? ahead : 0;
     const org = { x: _p.x + _up.x * RAY_UP + _fwd.x * o, y: _p.y + _up.y * RAY_UP + _fwd.y * o, z: _p.z + _up.z * RAY_UP + _fwd.z * o };
-    const hit = world.castRayAndGetNormal(new RAPIER.Ray(org, down), RAY_LEN + RAY_UP, false, undefined, undefined, S.col, b);
-    if (!hit) continue;
-    const d = hit.timeOfImpact - RAY_UP;
+    let hit = world.castRayAndGetNormal(new RAPIER.Ray(org, down), RAY_LEN + RAY_UP, false, undefined, undefined, S.col, b);
+    let d = hit ? hit.timeOfImpact - RAY_UP : 0;
+    // On a steep slope a corner can end up below the ground, so its ray starts under the surface and misses
+    // (or reads a negative distance). Then measure from well above, straight down, and project onto the board's up.
+    if (!hit || d < 0) {
+      const top = { x: _p.x, y: _p.y + 3, z: _p.z };
+      const h2 = world.castRayAndGetNormal(new RAPIER.Ray(top, { x: 0, y: -1, z: 0 }), 3 + RAY_LEN, false, undefined, undefined, S.col, b);
+      if (!h2) continue;
+      hit = h2; d = (_p.y - (top.y - h2.timeOfImpact)) * Math.max(0.3, _up.y);
+    }
     if (d < rest + 0.25) {
       hits++; _n.x += hit.normal.x; _n.y += hit.normal.y; _n.z += hit.normal.z;
       // velocity at the anchor point along the board's up direction
       _a.copy(_w).cross(_r).add(_v);
       const vu = _a.dot(_up);
-      const F = Math.max(0, k * (rest - d) - c * vu);
+      const F = Math.min(k * 0.8, Math.max(0, k * (rest - d) - c * vu));   // capped: a buried corner must not catapult the board
       b.applyImpulseAtPoint({ x: _up.x * F * dt, y: _up.y * F * dt, z: _up.z * F * dt }, v3(_p), true);
     }
     gsum += _p.y - _up.y * d;
