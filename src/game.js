@@ -141,6 +141,8 @@ const ringMat={
   next:new THREE.MeshBasicMaterial({color:0xff6a1a}),
   finish:new THREE.MeshBasicMaterial({color:0xffd400}),
   later:new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0.28,depthWrite:false}),
+  // the ring after the active one, so you can plan your line
+  after:new THREE.MeshBasicMaterial({color:0xffb27a,transparent:true,opacity:0.7,depthWrite:false}),
 };
 
 // ---------- the world
@@ -802,6 +804,7 @@ const shadow=new THREE.Mesh(new THREE.CircleGeometry(1.15,20).rotateX(-Math.PI/2
 scene.add(shadow);
 const arrow=new THREE.Mesh(new THREE.ConeGeometry(0.32,1,8).rotateX(Math.PI/2),new THREE.MeshBasicMaterial({color:0xff6a1a}));scene.add(arrow);
 const beam=new THREE.Mesh(new THREE.CylinderGeometry(0.6,0.6,70,12,1,true),new THREE.MeshBasicMaterial({color:0xff6a1a,transparent:true,opacity:0.16,depthWrite:false}));scene.add(beam);
+const beam2=beam.clone();beam2.material=beam.material.clone();beam2.material.opacity*=0.45;beam2.scale.set(0.6,1,0.6);beam2.visible=false;beam.parent?beam.parent.add(beam2):scene.add(beam2);
 
 // ---------- particles
 const PN=1600,pPos=new Float32Array(PN*3),pCol=new Float32Array(PN*3),pVel=new Float32Array(PN*3),pLife=new Float32Array(PN),pGrav=new Float32Array(PN),pFloor=new Float32Array(PN);
@@ -1400,7 +1403,9 @@ async function doSave(){
 let state='menu',mode='race',raceT=0,cdT=0,cpIdx=0,orbit=0,gOrbit=0,curTrack=null,ringTimes=[],raceSegs=[],segBase=null;
 function refreshRings(){
   const show=mode==='race'&&(state==='race'||state==='countdown'||state==='done');
-  W.rings.forEach((m,i)=>{m.visible=show&&i>=cpIdx;m.material=i===cpIdx?(W.route[i].finish?ringMat.finish:ringMat.next):ringMat.later});
+  W.rings.forEach((m,i)=>{m.visible=show&&i>=cpIdx;m.material=i===cpIdx?(W.route[i].finish?ringMat.finish:ringMat.next):i===cpIdx+1?ringMat.after:ringMat.later});
+  // a thin beam over the ring after the active one too
+  const nn=W.route[cpIdx+1];beam2.visible=beam.visible&&!!nn;if(nn)beam2.position.set(nn.x,35,nn.z);
   const nx=W.route[cpIdx];beam.visible=arrow.visible=mode==='race'&&!!nx&&(state==='race'||state==='countdown');
   if(nx)beam.position.set(nx.x,35,nx.z);
   let s='Ring <b>'+Math.min(cpIdx+1,W.route.length)+'/'+W.route.length+'</b>';

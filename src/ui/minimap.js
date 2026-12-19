@@ -83,9 +83,9 @@ export function drawMinimap(P, route, next) {
   if (route) for (let i = 0; i < route.length; i++) {
     if (next >= 0 && i < next) continue;
     const p = route[i], x = (p.x - ox) * S, z = (p.z - oz) * S;
-    const cur = i === next, rad = (cur ? 7 : 4.5) * S / k;
+    const cur = i === next, after = next >= 0 && i === next + 1, rad = (cur ? 7 : after ? 5.5 : 4.5) * S / k;
     g.beginPath(); g.arc(x, z, rad, 0, Math.PI * 2);
-    g.fillStyle = cur ? '#ff6a1a' : p.finish ? '#ffd400' : 'rgba(255,255,255,.85)';
+    g.fillStyle = cur ? '#ff6a1a' : p.finish ? '#ffd400' : after ? '#ffb27a' : 'rgba(255,255,255,.85)';
     g.fill(); g.lineWidth = 1.5 * S / k; g.strokeStyle = 'rgba(20,35,43,.7)'; g.stroke();
   }
   g.restore();
