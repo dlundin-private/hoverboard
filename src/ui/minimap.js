@@ -16,9 +16,11 @@ export function initMinimap(store) {
   el.addEventListener('pointerdown', (e) => { e.stopPropagation(); flip(); });
   window.addEventListener('keydown', (e) => { if (e.code === 'KeyM' && !e.repeat && !(e.target instanceof HTMLInputElement)) flip(); });
   size();
+  window.addEventListener('resize', size);
 }
 function size() {
-  const css = big ? 220 : 132, dpr = Math.min(2, window.devicePixelRatio || 1);
+  const narrow = window.innerWidth < 600;   // phones: smaller, it sits beside the cutting-speed bar
+  const css = big ? (narrow ? 190 : 220) : (narrow ? 106 : 132), dpr = Math.min(2, window.devicePixelRatio || 1);
   el.style.width = el.style.height = css + 'px';
   el.width = el.height = Math.round(css * dpr);
 }

@@ -153,3 +153,18 @@ input[type=file]{font-size:14px;padding:8px}
 #editor .edBar .btn{flex:0 1 auto;min-width:auto;padding:10px 14px}
 #editor .edBar .btn:disabled{opacity:.45}
 #toast{z-index:30}
+/* phones (narrow screens): one tidy top area without overlaps.
+   Row 1: stats left (may wrap), speed and the three buttons right. Below: the cutting-speed bar on the
+   left and the minimap on the right, next to each other; messages further down. */
+@media (max-width:600px){
+  #hud{padding:calc(env(safe-area-inset-top,0px) + 8px) 8px 0;gap:6px}
+  .grp{gap:5px}
+  #hud .grp:last-child{flex-wrap:nowrap;flex:none}
+  .chip{padding:4px 8px;font-size:13px;border-radius:9px}
+  #speed b{font-size:17px}
+  .ib{width:32px;height:30px;font-size:15px}
+  #minimap{left:auto;right:8px;top:calc(env(safe-area-inset-top,0px) + 48px)}
+  #status{left:8px;right:122px;transform:none;min-width:0;top:calc(env(safe-area-inset-top,0px) + 106px);gap:5px}
+  #stText{overflow:hidden;text-overflow:ellipsis;font-size:12.5px}
+  #toast{top:calc(env(safe-area-inset-top,0px) + 168px);font-size:14px;max-width:calc(100% - 24px);white-space:normal;text-align:center}
+}
