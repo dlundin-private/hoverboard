@@ -9,7 +9,7 @@ import { tex as surface } from './world/textures.js';
 import { isVolcanicTreeless, SPECIES, climate, treeline, pickSpecies } from './world/trees.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createRider } from './board/rider.js';
-import { GrassField, CELL as GCELL, MAX_H as GMAX } from './world/grassfield.js';
+import { GrassField, polySpans, CELL as GCELL, MAX_H as GMAX } from './world/grassfield.js';
 import { initMinimap, setMapWorld, showMinimap, drawMinimap, mapLayer } from './ui/minimap.js';
 import { openEditor } from './ui/editor.js';
 import * as Perf from './dev/perf.js';
@@ -297,7 +297,13 @@ function edgeCurtain(minX,maxX,minZ,maxZ){
   pts.forEach(([x,z],i)=>{const y=hAt(x,z);pos.push(x,y-1,z,x,y+H,z);av.push(0,1);if(i){const a=(i-1)*2;idx.push(a,a+1,a+2,a+1,a+3,a+2)}});
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('aV',new THREE.Float32BufferAttribute(av,1));g.setIndex(idx);g._own=true;
   const m=new THREE.Mesh(g,EDGE_MAT);m.frustumCulled=false;m.renderOrder=5;return m}
-function finishWorld(B,route,start,extra){
+// Building a world takes a few hundred ms (seconds on a phone). It is split into stages that give the
+// browser a moment in between, so the page never locks up; the frame loop pauses while it runs.
+let building=0;const yieldUI=()=>new Promise(r=>setTimeout(r,0));
+async function whileBuilding(fn){building++;try{return await fn()}finally{building--}}
+// build profiling (dev): BT(label) adds the time since the previous mark to window.__bt[label]
+function BT(label){if(!import.meta.env.DEV)return;const t=performance.now(),bt=window.__bt||(window.__bt={_t:t});bt[label]=(bt[label]||0)+Math.round(t-bt._t);bt._t=t}
+async function finishWorld(B,route,start,extra){
   const{minX,maxX,minZ,maxZ,rnd,R,obs,beds,flowers,trees,bushes,hedges,fences,regions}=B;
   world.add(edgeCurtain(minX,maxX,minZ,maxZ));
   for(const b of B.batches.values()){
@@ -305,6 +311,7 @@ function finishWorld(B,route,start,extra){
     b.list.forEach((p,i)=>{D.position.set(p[0],p[1],p[2]);D.rotation.set(0,p[6],0);D.scale.set(p[3],p[4],p[5]);D.updateMatrix();im.setMatrixAt(i,D.matrix)});
     im.frustumCulled=false;im.castShadow=b.geom!==G.flat;im.receiveShadow=true;world.add(im);
   }
+  BT("finish:batches");await yieldUI();
   if(B.houses.length){
     const roadNear=(x,z)=>{let bd=1e18,bx=0,bz=0;
       for(const l of B.mapLines){if(l.c!=='r')continue;const p=l.p;for(let i=0;i+3<p.length;i+=2){const ax=p[i],az=p[i+1],ex=p[i+2]-ax,ez=p[i+3]-az,l2=ex*ex+ez*ez||1e-9;let t=((x-ax)*ex+(z-az)*ez)/l2;t=t<0?0:t>1?1:t;const qx=ax+ex*t,qz=az+ez*t,d=(x-qx)**2+(z-qz)**2;if(d<bd){bd=d;bx=qx;bz=qz}}}
@@ -316,11 +323,14 @@ function finishWorld(B,route,start,extra){
   // street name signs and house numbers
   {const lab=buildLabels(B.streets,typeof plates!=='undefined'?plates:[],{hAt,lift:TER?0.12:0.045});if(lab)world.add(lab)}
   // grass: a height mask over the whole world; the blades are drawn on the GPU around the camera
+  BT("finish:houses");await yieldUI();
   const gf=new GrassField({minX,maxX,minZ,maxZ},TER,rnd);
   for(const r of regions)gf.grow(r,pip);
   for(const o of[...obs,...beds])gf.clear(o.x0-0.5,o.x1+0.5,o.z0-0.5,o.z1+0.5,(x,z)=>obsOverlap(o,x-0.25,x+0.25,z-0.25,z+0.25,0.1));
-  if(B.snowline<1e8)gf.clear(minX,maxX,minZ,maxZ,(x,z)=>B.snowAt(x,z));
-  if(TER)gf.clear(minX,maxX,minZ,maxZ,(x,z)=>hAt(x,z)<TER.sea);
+  // whole-field passes only when they can change anything (each one tests every grass cell)
+  let tLo=0,tHi=0;if(TER){tLo=1e9;tHi=-1e9;for(const v of TER.heights){if(v<tLo)tLo=v;if(v>tHi)tHi=v}}
+  if(B.snowline<1e8&&(TER?TER.base+tHi:0)>B.snowline)gf.clear(minX,maxX,minZ,maxZ,(x,z)=>B.snowAt(x,z));
+  if(TER&&TER.sea>tLo)gf.clear(minX,maxX,minZ,maxZ,(x,z)=>hAt(x,z)<TER.sea);
   gf.snapshot();
   const w=Object.assign({seed:B.key,obs,beds,flowers,trees,bushes,hedges,fences,minX,maxX,minZ,maxZ,
     ogrid:B.ogrid,ox:B.ox,oz:B.oz,onx:B.onx,onz:B.onz,grass:gf,n:gf.cells,totalArea:gf.cells*GCELL*GCELL},extra||{});
@@ -329,6 +339,7 @@ function finishWorld(B,route,start,extra){
   gf.build(world,grassQ);
   GROUND_U.uGMask.value=gf.tex;GROUND_U.uGMaskB.value.copy(gf.uniforms.uMaskB.value);
   // one trunk and one crown mesh per tree species
+  BT("finish:grass");await yieldUI();
   w.spMesh=SPECIES.map((sp,k)=>{const list=trees.filter(t=>t.sp===k);list.forEach((t,j)=>t.li=j);
     const tr=makeInst(sp.trunk,sp.birch?M.birch:M.trunk,list.length),cr=makeInst(sp.crown,M.leaf,list.length);tr.castShadow=cr.castShadow=tr.receiveShadow=cr.receiveShadow=true;world.add(tr,cr);return{tr,cr}});
   w.bushMesh=makeInst(G.bush,M.leaf,bushes.length);w.hedgeMesh=makeInst(G.hedge,M.hedge,hedges.length);w.fenceMesh=makeInst(G.picket,M.fence,fences.length);
@@ -345,7 +356,12 @@ function finishWorld(B,route,start,extra){
   route[route.length-1].finish=true;
   w.genRoute=route;w.genStart=start;w.rings=[];setRoute(route,start);w.routeLen=routeLength(route,start);
   w.heightAt=hAt;w.terrain=TER;w.snowAt=B.snowline<1e8?B.snowAt:null;w.mapStreets=B.streets;w.mapRects=B.mapRects;w.mapLines=B.mapLines;w.mapAreas=extra&&extra.mapAreas||[];
+  BT("finish:instances+lod");await yieldUI();
   Phys.buildPhysics(w,TER);
+  BT("finish:physics");await yieldUI();
+  // compile the new shaders in the background (KHR_parallel_shader_compile) instead of on the first frame
+  try{if(renderer.compileAsync)await renderer.compileAsync(scene,camera)}catch(e){}
+  BT("finish:shaders");
   setMapWorld(w);
   return w;
 }
@@ -376,7 +392,7 @@ const RAMP={
   table:(up,top,down,H)=>[[0,0],[up,H],[up+top,H],[up+top+down,0]],
   waves:(L,H,k)=>{const p=[],n=k*12;for(let i=0;i<=n;i++){const t=i/n;p.push([t*L,H*0.5*(1-Math.cos(t*k*Math.PI*2))])}return p},
 };
-function buildPlayground(){
+async function buildPlayground(){
   TER=null;
   const minX=-450,maxX=450,minZ=-450,maxZ=450;
   const B=newBuilder('lekplats',minX,maxX,minZ,maxZ);const{R,rnd}=B;
@@ -403,7 +419,7 @@ function buildPlayground(){
 }
 
 // ---------- generated block
-function buildWorld(seedStr){
+async function buildWorld(seedStr){
   TER=null;
   const seedKey=(seedStr||'').trim().toLowerCase()||'mitt kvarter';
   const pre=rngFrom(hashStr(seedKey));
@@ -626,9 +642,9 @@ function terrainMesh(areas,minX,maxX,minZ,maxZ){
   // inner rings ('land') go last, so islands are painted back over the lake around them
   for(const a of[...areas.filter(a=>a.kind!=='land'),...areas.filter(a=>a.kind==='land')]){const isLand=a.kind==='land',cc=isLand?0:a.kind==='sand'&&TER.volcanic?0x2e2d2c:AREA_COL[a.kind];if(cc==null)continue;c.setHex(cc);const covers=a.kind!=='water'&&a.kind!=='paved';
     const i0=Math.max(0,Math.ceil((a.bb.x0-x0)/st)),i1=Math.min(nx-1,Math.floor((a.bb.x1-x0)/st)),j0=Math.max(0,Math.ceil((a.bb.z0-z0)/st)),j1=Math.min(nz-1,Math.floor((a.bb.z1-z0)/st));
-    for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){if(!pip(a.p,x0+i*st,z0+j*st))continue;const k=(j*nx+i)*3;
+    const xs=[];for(let j=j0;j<=j1;j++){polySpans(a.p,z0+j*st,xs);for(let q=0;q+1<xs.length;q+=2){const ia=Math.max(i0,Math.ceil((xs[q]-x0)/st)),ib=Math.min(i1,Math.floor((xs[q+1]-x0)/st));for(let i=ia;i<=ib;i++){const k=(j*nx+i)*3;
       if(isLand){const g2=groundAt(pos[k+1]+TER.base);col[k]=g2.r;col[k+1]=g2.g;col[k+2]=g2.b;continue}
-      const sn=covers?snowAmt(pos[k+1]+TER.base):0;col[k]=c.r+(cSnow.r-c.r)*sn;col[k+1]=c.g+(cSnow.g-c.g)*sn;col[k+2]=c.b+(cSnow.b-c.b)*sn}}
+      const sn=covers?snowAmt(pos[k+1]+TER.base):0;col[k]=c.r+(cSnow.r-c.r)*sn;col[k+1]=c.g+(cSnow.g-c.g)*sn;col[k+2]=c.b+(cSnow.b-c.b)*sn}}}}
   const idx=new Uint32Array((nx-1)*(nz-1)*6);let q=0;
   for(let j=0;j<nz-1;j++)for(let i=0;i<nx-1;i++){const a=j*nx+i,b=a+1,cI=a+nx,dI=cI+1;idx[q++]=a;idx[q++]=cI;idx[q++]=b;idx[q++]=b;idx[q++]=cI;idx[q++]=dI}
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setAttribute('color',new THREE.BufferAttribute(col,3));g.setIndex(new THREE.BufferAttribute(idx,1));g.computeVertexNormals();g._own=true;
@@ -644,7 +660,8 @@ function clipRect(p,x0,x1,z0,z1){let pts=[];for(let i=0;i<p.length;i+=2)pts.push
 // height difference across the place (m): steep valleys are wooded even when low
 function terRelief(){if(!TER)return 0;let lo=1e9,hi=-1e9;for(const v of TER.heights){if(v<lo)lo=v;if(v>hi)hi=v}return hi-lo}
 function validFlat(a,min){if(!Array.isArray(a)||a.length<min)return null;for(const v of a)if(typeof v!=='number'||!isFinite(v)||Math.abs(v)>5000)return null;return a}
-function buildWorldFromData(d,key){
+async function buildWorldFromData(d,key){
+  if(import.meta.env.DEV)window.__bt={_t:performance.now()};
   const b=Array.isArray(d.b)&&d.b.length===4&&d.b.every(v=>isFinite(v))?d.b:[-400,400,-400,400];
   const minX=Math.max(-700,b[0]),maxX=Math.min(700,b[1]),minZ=Math.max(-700,b[2]),maxZ=Math.min(700,b[3]);
   TER=terFrom(d.ter);
@@ -685,7 +702,9 @@ function buildWorldFromData(d,key){
     else if(kind==='flower'&&ar<2000)B.bed(bb.x0,bb.x1,bb.z0,bb.z1,p);
   }
   for(const[kind,list]of Object.entries(areaGeo)){const g=mergeGeos(list);g._own=true;const m=new THREE.Mesh(g,AREA[kind][0]);m.receiveShadow=true;world.add(m)}
+  BT("buildData:areas");await yieldUI();
   if(TER)world.add(terrainMesh(terAreas,minX,maxX,minZ,maxZ));
+  BT("buildData:terrainMesh");await yieldUI();
   // roads
   const roadPts=[],roadHW=[],driveHW=[];const rg={r:[],p:[],s:[]};
   for(const r of(Array.isArray(d.roads)?d.roads:[])){
@@ -737,14 +756,17 @@ function buildWorldFromData(d,key){
   for(const[kind,list]of[['hedge',d.hedge],['fence',d.fence],['wall',d.wall],['cwall',d.cwall]]){
     for(const ln of(Array.isArray(list)?list:[])){const p=validFlat(ln,4);if(!p)continue;const h=kind==='hedge'?R(1.1,1.4):kind==='cwall'?9:undefined;for(let i=0;i<p.length-2;i+=2)B.line(kind==='cwall'?'wall':kind,p[i],p[i+1],p[i+2],p[i+3],h)}
   }
+  BT("buildData:houses");await yieldUI();
   // trees
   const tr=validFlat(Array.isArray(d.trees)?d.trees:[],0)||[];
   for(let i=0;i+1<tr.length;i+=2){const x=tr[i],z=tr[i+1];if(inB(x,z)&&B.rectFree(x,x,z,z,1.2))B.tree(x,z,R(0.75,1.5),false,'street')}
   for(const ln of(Array.isArray(d.rows)?d.rows:[])){const p=validFlat(ln,4);if(!p)continue;for(let i=0;i<p.length-2;i+=2){const L=Math.hypot(p[i+2]-p[i],p[i+3]-p[i+1]);for(let s=0;s<L;s+=8){const x=p[i]+(p[i+2]-p[i])*s/L,z=p[i+1]+(p[i+3]-p[i+1])*s/L;if(inB(x,z)&&B.rectFree(x,x,z,z,1.5))B.tree(x,z,R(0.8,1.4))}}}
   // gardens and open ground that OpenStreetMap does not include
   B.treeBudget=treeBudget;
+  BT("buildData:trees");await yieldUI();
   const fg=fillGardens(B,{minX,maxX,minZ,maxZ,pip,roads:roadHW,driveRoads:driveHW,blds:bInfo,blocked:terAreas.filter(a=>a.kind!=='land'),isSea:(x,z)=>!!TER&&hAt(x,z)<TER.sea,
     woodland:B.urban||isVolcanicTreeless(d.lat0||0,d.lon0||0)?null:B.zone==='tropic'?'jungle':B.zone==='north'||B.zone==='arctic'||(B.zone==='temperate'&&TER&&(TER.base>700||terRelief()>250))?'forest':null});
+  BT("buildData:gardens");await yieldUI();
   // tall grass in green areas and gardens, sparser the more there is (about 90 000 clumps)
   const sp=clamp(Math.sqrt((grassA+fg.plotA+fg.fieldA*0.8)/200000),0.7,2.0);
   for(const g of grassPolys)B.regions.push({x0:Math.max(g.bb.x0,minX),x1:Math.min(g.bb.x1,maxX),z0:Math.max(g.bb.z0,minZ),z1:Math.min(g.bb.z1,maxZ),poly:g.p,s:sp,h0:0.7,h1:1.4,hue:0.21});
@@ -767,6 +789,7 @@ function buildWorldFromData(d,key){
     const g=genRouteFrom(rnd,9);if(g){start=g.start;route=g.route}
   }
   if(route.length<2){start={x:(minX+maxX)/2,z:(minZ+maxZ)/2};route=[0,1,2,3].map(k=>({x:start.x+Math.cos(k*1.6)*Math.min(120,(maxX-minX)/3),z:start.z+Math.sin(k*1.6)*Math.min(120,(maxZ-minZ)/3)}))}
+  BT("buildData:rest");await yieldUI();
   return finishWorld(B,route,{x:start.x,z:start.z},{label:String(d.name||'Riktig karta').slice(0,60),osm:true,mapAreas:terAreas,lat0:d.lat0,lon0:d.lon0,roadPool:pool,genRouteFrom});
 }
 
@@ -1776,8 +1799,8 @@ async function prepareWorld(key,keep){
     const known=worldCache.has(key.slice(4));if(!known)toast('Laddar kartan…');
     const d=await loadWorldData(key.slice(4));preparing=null;
     if(!d){toast('Kartan kunde inte laddas',true);return false}
-    try{buildWorldFromData(d,key)}catch(e){toast('Kartan kunde inte byggas',true);return false}
-  }else if(key==='lekplats')buildPlayground();else buildWorld(key);
+    try{await whileBuilding(()=>buildWorldFromData(d,key))}catch(e){toast('Kartan kunde inte byggas',true);return false}
+  }else await whileBuilding(()=>key==='lekplats'?buildPlayground():buildWorld(key));
   placePlayer();showAttr();loadArea();return true;
 }
 function showAttr(){$('attr').classList.toggle('hidden',!(W&&W.osm))}
@@ -1914,13 +1937,14 @@ function updateRingMark(nx){
 
 // ---------- main loop
 initMinimap(store);
-buildWorld($('seed').value);placePlayer();renderWorldPick();showBest();refreshTiers();let booted=false;initNet().then(()=>{renderWorldPick();showBest();if(currentKey()!==W.seed)return prepareWorld(currentKey(),true)}).finally(()=>{booted=true});
+let booted=false;whileBuilding(()=>buildWorld($('seed').value)).then(()=>{placePlayer();renderWorldPick();showBest();refreshTiers();return initNet()}).then(()=>{renderWorldPick();showBest();if(currentKey()!==W.seed)return prepareWorld(currentKey(),true)}).finally(()=>{booted=true});
 let benchLock=false,benchDrive=null;
 // level-of-detail centre: where the sun's shadow box is (around the player and a bit ahead), the map centre in the menu
 function lodTick(force){if(!W||!W.lods)return;const menu=state==='menu';lodUpdate(W.lods,menu?0:P.x+Math.sin(P.h)*25,menu?0:P.z+Math.cos(P.h)*25,force)}
 let last=performance.now(),fovNow=62,farOn=null;const perf={acc:0,n:0,win:0,fps:60,good:0};let showFps=store.get('hk-fps')!=='0';
 let edgeTold=false;
 function frame(t){
+  if(building||!W){requestAnimationFrame(frame);last=t;return}
   Perf.frameStart(renderer);
   EDGE_U.uT.value=t/1000;EDGE_U.uP.value.set(P.x,0,P.z);
   requestAnimationFrame(frame);
@@ -2062,7 +2086,8 @@ if(import.meta.env.DEV)window.__hkBench=async(name,rideSec=8,steps=480)=>{
   for(let i=0;i<300&&!booted;i++)await new Promise(r=>setTimeout(r,100));   // let the start-up world finish first
   season='summer';benchLock=true;setShadowLvl(2);prNow=1;renderer.setPixelRatio(1);resize();
   const d=await (await fetch('/tests/fixtures/'+name+'.json')).json();
-  const t0=performance.now();buildWorldFromData(d,'bench:'+name);if(grassQ!==2)setGrassQ(2);placePlayer();const buildMs=performance.now()-t0;
+  const lt=[];let po=null;try{po=new PerformanceObserver(l=>{for(const e of l.getEntries())lt.push(e.duration)});po.observe({type:'longtask'})}catch(e){}
+  const t0=performance.now();await whileBuilding(()=>buildWorldFromData(d,'bench:'+name));await new Promise(r=>setTimeout(r,50));if(po)po.disconnect();const buildBlockMs=Math.round(Math.max(0,...lt));if(grassQ!==2)setGrassQ(2);placePlayer();const buildMs=performance.now()-t0;
   setRoute(W.genRoute,W.genStart);placePlayer();mode='free';state='free';showOnly(null);hud.classList.remove('hidden');
   const views={};
   const shot=(nm,set)=>{set(camera);W.grass&&W.grass.update(camera.position,1,SUN_DIR);sky.position.copy(camera.position);renderer.info.autoReset=false;renderer.info.reset();
@@ -2082,14 +2107,14 @@ if(import.meta.env.DEV)window.__hkBench=async(name,rideSec=8,steps=480)=>{
   let ride=null;if(rideSec>0){await new Promise(r=>setTimeout(r,800));Perf.startRecording();await new Promise(r=>setTimeout(r,rideSec*1000));ride=Perf.summarize(Perf.stopRecording())}
   benchDrive=null;const tR=performance.now();
   let casters=0;world.traverse(o=>{if(o.castShadow&&o.visible)casters+=o.isInstancedMesh?o.count:1});
-  void tR;return{name,buildMs:Math.round(buildMs),trees:W.trees.length,obstacles:W.obs.length,colliders:Phys.colliderCount(),shadowCasters:casters,views,physicsSim,ride};
+  void tR;return{name,buildMs:Math.round(buildMs),buildBlockMs,trees:W.trees.length,obstacles:W.obs.length,colliders:Phys.colliderCount(),shadowCasters:casters,views,physicsSim,ride};
 };
 // dev only: fetch a real place by name and frame it for inspection, without saving or sharing anything
 if(import.meta.env.DEV)window.__hkTour=async(q,half=450)=>{
   const hits=await Places.searchPlace(q);if(!hits.length)return{q,error:'not found'};const h=hits[0];
-  const{txt,bounds}=await Places.fetchOSM(h.lat,h.lon,half,()=>{});const osm=parseOSM(txt);osm.bounds=bounds;
-  const d=osmToWorld(osm,h.short.slice(0,40));if(import.meta.env.DEV){window.__lastOsm=osm;window.__lastD=d}try{d.ter=await Places.fetchTerrain(d.lat0,d.lon0,d.b[0]-170,d.b[1]+170,d.b[2]-170,d.b[3]+170);d.v=2}catch(e){}
-  buildWorldFromData(d,'tour:'+q);placePlayer();
+  const{txt,bounds}=await Places.fetchOSM(h.lat,h.lon,half,()=>{});const tm={};let t0=performance.now();const osm=parseOSM(txt);osm.bounds=bounds;tm.parse=performance.now()-t0;t0=performance.now();
+  const d=osmToWorld(osm,h.short.slice(0,40));tm.toWorld=performance.now()-t0;t0=performance.now();if(import.meta.env.DEV){window.__lastOsm=osm;window.__lastD=d}try{d.ter=await Places.fetchTerrain(d.lat0,d.lon0,d.b[0]-170,d.b[1]+170,d.b[2]-170,d.b[3]+170);d.v=2}catch(e){}
+  tm.terrain=performance.now()-t0;t0=performance.now();await whileBuilding(()=>buildWorldFromData(d,'tour:'+q));placePlayer();tm.build=performance.now()-t0;for(const k in tm)tm[k]=Math.round(tm[k]);window.__tourTimes=tm;
   const sp={};for(const t of W.trees)sp[SPECIES[t.sp].name]=(sp[SPECIES[t.sp].name]||0)+1;
   let lo=1e9,hi=-1e9;if(TER)for(const v of TER.heights){lo=Math.min(lo,v);hi=Math.max(hi,v)}
   const views={

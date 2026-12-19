@@ -115,6 +115,16 @@ function bladeMaterial(uniforms, near) {
   return mat;
 }
 
+/** x where a polygon [x,z,x,z...] crosses the horizontal line at z, sorted (even-odd rule, same as pip). */
+export function polySpans(p, z, out = []) {
+  out.length = 0;
+  for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+    const zi = p[i + 1], zj = p[j + 1];
+    if ((zi > z) !== (zj > z)) out.push(p[i] + ((p[j] - p[i]) * (z - zi)) / (zj - zi));
+  }
+  return out.sort((a, b) => a - b);
+}
+
 export class GrassField {
   /**
    * b: {minX, maxX, minZ, maxZ}; ter: terrain {x0,z0,s,nx,nz,heights} or null; seed: random seed.
@@ -147,12 +157,21 @@ export class GrassField {
   grow(r, pip) {
     const i0 = Math.max(0, Math.floor((r.x0 - this.x0) / CELL)), i1 = Math.min(this.w - 1, Math.floor((r.x1 - this.x0) / CELL));
     const j0 = Math.max(0, Math.floor((r.z0 - this.z0) / CELL)), j1 = Math.min(this.h - 1, Math.floor((r.z1 - this.z0) / CELL));
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const x = this.x0 + (i + 0.5) * CELL, z = this.z0 + (j + 0.5) * CELL;
-      if (r.poly && !pip(r.poly, x, z)) continue;
+    void pip;
+    const set = (i, j) => {
       const k = (j * this.w + i) * 4;
       if (!this.data[k]) this.cells++;
       this.data[k] = Math.max(this.data[k], Math.round(((r.h0 + (r.h1 - r.h0) * this.rnd()) / MAX_H) * 255));
+    };
+    if (!r.poly) { for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) set(i, j); return; }
+    // polygon: fill row by row between the edge crossings (much faster than testing every cell)
+    const xs = [];
+    for (let j = j0; j <= j1; j++) {
+      polySpans(r.poly, this.z0 + (j + 0.5) * CELL, xs);
+      for (let q = 0; q + 1 < xs.length; q += 2) {
+        const a = Math.max(i0, Math.ceil((xs[q] - this.x0) / CELL - 0.5)), b = Math.min(i1, Math.floor((xs[q + 1] - this.x0) / CELL - 0.5));
+        for (let i = a; i <= b; i++) set(i, j);
+      }
     }
   }
 
