@@ -27,6 +27,7 @@ Project notes for contributors (and for Claude Code) are in `CLAUDE.md`; rules, 
 ## Credits
 - Physics: [Rapier](https://rapier.rs) by Dimforge — Apache License 2.0
 - 3D rendering: [three.js](https://threejs.org) — MIT License
+- Sounds: [Kenney](https://kenney.nl) and [Freesound](https://freesound.org) contributors — CC0 (list in `public/sfx/CREDITS.txt`), played with [howler.js](https://howlerjs.com) — MIT License
 - Rider model: Universal Base Characters by [Quaternius](https://quaternius.com) — CC0 (textures removed, coloured by the game; `scripts/rider-asset.mjs` copies it in)
 - Ambient occlusion and anti-aliasing: [postprocessing](https://github.com/pmndrs/postprocessing) by pmndrs — zlib License; [N8AO](https://github.com/N8python/n8ao) by N8python — CC0
 - Camera wall test: [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) by Garrett Johnson — MIT License

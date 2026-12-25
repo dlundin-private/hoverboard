@@ -1,0 +1,19 @@
+Sounds in Hoverklipp. All CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+Converted to AAC, loudness-normalised, loops made seamless with a cross-fade.
+
+Kenney (https://kenney.nl), CC0:
+  Sci-Fi Sounds: hover_low (spaceEngineLow_001), hover_high (spaceEngineSmall_000), laser_hum (spaceEngineSmall_002), laser_cut (forceField_000)
+  Impact Sounds: wood_hit (impactWood_heavy_000), plank (impactPlank_medium_000), soft_hit (impactSoft_heavy_000), land (impactSoft_medium_001), crash (impactPunch_heavy_000)
+  Interface Sounds: ring (confirmation_001), ring_seg (confirmation_004), finish (maximize_006), tick (click_003), go (bong_001), ui (click_001)
+
+Freesound (https://freesound.org), CC0:
+  wind       "desert_wind.wav" by DarkShroom            https://freesound.org/s/645305/
+  cut1       "Swing Woosh" by Jofae                     https://freesound.org/s/389590/
+  cut2       "SWOSH-01 44.1kHz" by qubodup              https://freesound.org/s/59988/
+  cut3       "Whoosh" by qubodup                        https://freesound.org/s/60013/
+  bush1      "Bush Cut.wav" by Kreastricon62            https://freesound.org/s/327894/
+  bush2      "The Rustle of a Bush" by Montacue         https://freesound.org/s/178615/
+  tree_fall  "A Tree Falling Down.wav" by ecfike        https://freesound.org/s/139952/
+  snap       "Stick Snap 1.wav" by worthahep88          https://freesound.org/s/319231/
+  body_fall  "BODY FALL - V HVY - DIRT" by leonelmail   https://freesound.org/s/504626/
+  jump       "quick woosh" by florianreichelt           https://freesound.org/s/683101/

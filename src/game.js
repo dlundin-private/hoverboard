@@ -14,6 +14,7 @@ import { initMinimap, setMapWorld, showMinimap, drawMinimap, mapLayer } from './
 import { openEditor } from './ui/editor.js';
 import * as Perf from './dev/perf.js';
 import { createPost } from './render/post.js';
+import { sfxInit, sfx, sfxLoops, sfxMute, sfxPause, sfxState } from './audio/sfx.js';
 import { buildRoadGraph, makeRouteGen, buildWildGrid } from './world/routes.js';
 import { loadRiderModel } from './board/riderModel.js';
 // three-mesh-bvh (MIT): a bounding volume tree on the houses, so the chase camera can ray-test them every frame
@@ -1079,82 +1080,13 @@ function updateParticles(dt){
 }
 
 // ---------- sound
-// Everything is synthesised with Web Audio (no sample files): a low hover turbine that rises with speed,
-// wind, grass being sliced, thumps for landings and impacts, soft chimes with a little reverb for the UI.
-let AC=null,master=null,bus=null,verb=null,muted=store.get('hk-muted')==='1',lastSnip=0,noiseBuf=null,pinkBuf=null;
-const SND={};
-function pinkNoise(sec){const n=Math.floor(AC.sampleRate*sec),buf=AC.createBuffer(1,n,AC.sampleRate),d=buf.getChannelData(0);
-  let b0=0,b1=0,b2=0,b3=0,b4=0,b5=0,b6=0;for(let i=0;i<n;i++){const w=Math.random()*2-1;b0=0.99886*b0+w*0.0555179;b1=0.99332*b1+w*0.0750759;b2=0.969*b2+w*0.153852;b3=0.8665*b3+w*0.3104856;b4=0.55*b4+w*0.5329522;b5=-0.7616*b5-w*0.016898;d[i]=(b0+b1+b2+b3+b4+b5+b6+w*0.5362)*0.11;b6=w*0.115926}return buf}
-function loopSrc(buf,rate=1){const s2=AC.createBufferSource();s2.buffer=buf;s2.loop=true;s2.playbackRate.value=rate;s2.start();return s2}
-function filt(type,freq,Q=0.7){const f2=AC.createBiquadFilter();f2.type=type;f2.frequency.value=freq;f2.Q.value=Q;return f2}
-function gain(v=0){const g=AC.createGain();g.gain.value=v;return g}
-function initAudio(){
-  if(AC){if(AC.state==='suspended')AC.resume();return}
-  try{
-    AC=new(window.AudioContext||window.webkitAudioContext)();
-    master=gain(muted?0:1);const comp=AC.createDynamicsCompressor();comp.threshold.value=-18;comp.ratio.value=3;comp.attack.value=0.005;comp.release.value=0.2;
-    master.connect(comp).connect(AC.destination);bus=gain(0.9);bus.connect(master);
-    // small room/outdoor reverb from decaying stereo noise
-    {const len=Math.floor(AC.sampleRate*1.6),ir=AC.createBuffer(2,len,AC.sampleRate);for(let c=0;c<2;c++){const d=ir.getChannelData(c);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,3.2)}
-      const cv=AC.createConvolver();cv.buffer=ir;verb=gain(0.22);verb.connect(cv).connect(master)}
-    pinkBuf=pinkNoise(3);
-    noiseBuf=AC.createBuffer(1,Math.floor(AC.sampleRate*0.5),AC.sampleRate);{const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,2)}
-    // hover turbine: two detuned low sines and a soft octave, through a resonant low-pass, with a flutter
-    SND.humG=gain(0);SND.humLP=filt('lowpass',220,2.2);SND.humLP.connect(SND.humG).connect(bus);
-    SND.oA=AC.createOscillator();SND.oA.type='sine';SND.oB=AC.createOscillator();SND.oB.type='sine';SND.oC=AC.createOscillator();SND.oC.type='triangle';
-    const gC=gain(0.25);SND.oA.connect(SND.humLP);SND.oB.connect(SND.humLP);SND.oC.connect(gC).connect(SND.humLP);
-    SND.flut=AC.createOscillator();SND.flut.frequency.value=7;SND.flutG=gain(0);SND.flut.connect(SND.flutG).connect(SND.humG.gain);
-    // air pushed down under the board: low rumble of pink noise
-    SND.airG=gain(0);loopSrc(pinkBuf,0.6).connect(filt('lowpass',160,0.9)).connect(SND.airG).connect(bus);
-    // electric whine, faint, mostly when boosting
-    SND.wh=AC.createOscillator();SND.wh.type='sine';SND.whG=gain(0);SND.wh.connect(SND.whG).connect(bus);
-    for(const o of[SND.oA,SND.oB,SND.oC,SND.flut,SND.wh])o.start();
-    // wind with slow gusts
-    SND.windF=filt('bandpass',500,0.45);SND.windG=gain(0);loopSrc(pinkBuf,1).connect(SND.windF).connect(SND.windG).connect(bus);
-    SND.gust=AC.createOscillator();SND.gust.frequency.value=0.13;SND.gustG=gain(0);SND.gust.connect(SND.gustG).connect(SND.windG.gain);SND.gust.start();
-    // grass: a bright hiss while mowing
-    SND.mowF=filt('bandpass',3200,0.8);SND.mowG=gain(0);loopSrc(pinkBuf,1.3).connect(filt('highpass',1400)).connect(SND.mowF).connect(SND.mowG).connect(bus);
-    // laser: a clean hum with a slow shimmer
-    SND.lz=AC.createOscillator();SND.lz.type='sine';SND.lzG=gain(0);SND.lz2=AC.createOscillator();SND.lz2.type='sine';const lz2g=gain(0.35);
-    SND.lz.connect(SND.lzG);SND.lz2.connect(lz2g).connect(SND.lzG);SND.lzG.connect(bus);SND.lzG.connect(verb);SND.lz.start();SND.lz2.start();
-  }catch(e){AC=null}
-}
-// called every frame
-function audioFrame(on,sp,boosting,grounded,mow,laserOn,laserActive){
-  if(!AC||!SND.humG)return;const t=AC.currentTime,v=Math.min(1,sp/30),tc=0.08;
-  const f0=38+sp*1.6;
-  SND.oA.frequency.setTargetAtTime(f0,t,tc);SND.oB.frequency.setTargetAtTime(f0*1.503,t,tc);SND.oC.frequency.setTargetAtTime(f0*2,t,tc);
-  SND.humLP.frequency.setTargetAtTime(160+sp*22+(boosting?500:0),t,tc);
-  const hg=on?(0.07+v*0.06+(boosting?0.04:0)):0;SND.humG.gain.setTargetAtTime(hg,t,tc);
-  SND.flut.frequency.setTargetAtTime(6+sp*0.35,t,tc);SND.flutG.gain.setTargetAtTime(hg*0.25,t,tc);
-  SND.airG.gain.setTargetAtTime(on&&grounded?0.05+v*0.1:0,t,0.12);
-  SND.wh.frequency.setTargetAtTime(520+sp*28,t,tc);SND.whG.gain.setTargetAtTime(on?(boosting?0.018:0.003*v):0,t,0.15);
-  SND.windF.frequency.setTargetAtTime(380+sp*45,t,0.2);const wg=on?Math.min(0.32,v*v*0.3):0;SND.windG.gain.setTargetAtTime(wg,t,0.15);SND.gustG.gain.setTargetAtTime(wg*0.35,t,0.3);
-  SND.mowG.gain.setTargetAtTime(on?Math.min(0.28,mow*0.3):0,t,0.05);SND.mowF.frequency.setTargetAtTime(2400+mow*1600+sp*20,t,0.08);
-  SND.lz.frequency.setTargetAtTime(180+sp*3+(laserActive?90:0),t,0.05);SND.lz2.frequency.setTargetAtTime((180+sp*3)*2.01,t,0.05);
-  SND.lzG.gain.setTargetAtTime(laserOn?0.015+(laserActive?0.03:0):0,t,0.05);
-}
-function noise(type,freq,rate,vol){if(!AC)return;const s2=AC.createBufferSource();s2.buffer=noiseBuf;s2.playbackRate.value=rate;
-  const f2=filt(type,freq);const g=gain(vol);s2.connect(f2).connect(g);g.connect(bus);g.connect(verb);s2.start()}
-// a slice through grass: a short downward-sweeping swish
-function snip(v){if(!AC)return;const now=AC.currentTime;if(now-lastSnip<0.04)return;lastSnip=now;
-  const s2=AC.createBufferSource();s2.buffer=pinkBuf;s2.playbackRate.value=1.4;const f2=filt('bandpass',4200+Math.random()*1500,1.2);
-  f2.frequency.setValueAtTime(f2.frequency.value,now);f2.frequency.exponentialRampToValueAtTime(1300,now+0.11);
-  const g=gain(0);g.gain.setValueAtTime(0,now);g.gain.linearRampToValueAtTime(Math.min(0.5,v*1.6),now+0.008);g.gain.exponentialRampToValueAtTime(0.0001,now+0.13);
-  s2.connect(f2).connect(g).connect(bus);s2.start(now,Math.random()*2,0.16);
-  if(cfg.edge==='laser'){const o=AC.createOscillator();o.frequency.setValueAtTime(2400,now);o.frequency.exponentialRampToValueAtTime(900,now+0.07);const g2=gain(0);g2.gain.setValueAtTime(v*0.05,now);g2.gain.exponentialRampToValueAtTime(0.0001,now+0.08);o.connect(g2).connect(bus);g2.connect(verb);o.start(now);o.stop(now+0.1)}}
-// jump: air rushing past, rising
-function whoosh(vol=0.25){if(!AC)return;const now=AC.currentTime,s2=AC.createBufferSource();s2.buffer=pinkBuf;const f2=filt('bandpass',500,0.9);
-  f2.frequency.setValueAtTime(400,now);f2.frequency.exponentialRampToValueAtTime(2200,now+0.35);const g=gain(0);g.gain.linearRampToValueAtTime(vol,now+0.06);g.gain.exponentialRampToValueAtTime(0.0001,now+0.45);
-  s2.connect(f2).connect(g).connect(bus);s2.start(now,Math.random(),0.5)}
-// tone(): low frequencies become thumps (impacts, landings, falling trees), higher ones soft bell-like chimes
-function tone(freq,dur,vol,type='sine',when=0){if(!AC)return;const t=AC.currentTime+when;void type;
-  if(freq<130){const o=AC.createOscillator();o.type='sine';o.frequency.setValueAtTime(freq*2.4,t);o.frequency.exponentialRampToValueAtTime(Math.max(25,freq*0.55),t+dur*0.8);
-    const g=gain(0);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol*1.3,t+0.006);g.gain.exponentialRampToValueAtTime(0.0001,t+dur+0.1);o.connect(g).connect(bus);o.start(t);o.stop(t+dur+0.15);
-    const s2=AC.createBufferSource();s2.buffer=noiseBuf;const f2=filt('lowpass',900);const g2=gain(vol*0.5);s2.connect(f2).connect(g2).connect(bus);s2.start(t);return}
-  const g=gain(0);g.connect(bus);const send=gain(0.8);g.connect(send).connect(verb);
-  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol*0.55,t+0.008);g.gain.exponentialRampToValueAtTime(0.0001,t+dur*2.2+0.15);
-  for(const[m,a]of[[1,1],[2.0,0.28],[3.01,0.1]]){const o=AC.createOscillator();o.type='sine';o.frequency.value=freq*m;const ga=gain(a);o.connect(ga).connect(g);o.start(t);o.stop(t+dur*2.2+0.2)}}
+// Recorded CC0 sounds (Kenney, Freesound) played with Howler.js: see audio/sfx.js and public/sfx/CREDITS.txt.
+let muted=store.get('hk-muted')==='1';
+function initAudio(){sfxInit();sfxMute(muted)}
+function audioFrame(on,sp,boosting,grounded,mow,laserOn,laserActive,dt){sfxLoops(on,sp,boosting,grounded,mow,laserOn,laserActive,dt)}
+// grass being cut: short swishes, a little higher and louder the more is cut
+function snip(v){sfx('cut',Math.min(1,v*2.6),1+Math.random()*0.25,45)}
+function whoosh(v=0.25){sfx('jump',Math.min(1,v*3))}
 
 // ---------- controls
 const keys={};let jumpQ=false;
@@ -1203,7 +1135,7 @@ function placePlayer(){
   camH=P.h;camera.position.set(P.x-Math.sin(P.h)*7,P.y+3,P.z-Math.cos(P.h)*7);
   trails.forEach(t=>t.hist.length=0);
 }
-function bump(v){if(v<2)return;shake=Math.min(0.6,shake+v*0.03);tone(70+Math.random()*20,0.18,Math.min(0.5,v*0.03),'sine')}
+function bump(v){if(v<2)return;shake=Math.min(0.6,shake+v*0.03);sfx('land',Math.min(1,v*0.09),0.9+Math.random()*0.2,80)}
 function physics(dt,inp){
   const boosting=inp.boost&&P.boost>0.02&&inp.thr>=0;
   const E=EDGES[cfg.edge];
@@ -1261,23 +1193,23 @@ let lastToast=0;
 function cutObstacle(o){
   const ref=o.ref,k=1-(1-LOSS[o.kind])*GT.cutLoss;ref.alive=false;
   P.vx*=k;P.vz*=k;W.cut[o.kind]++;P.boost=Math.min(1,P.boost+(o.kind==='big'?0.12:0.05));cutFlash=1.6;
-  if(cfg.edge==='laser'){burst(P.x,0.5,P.z,22,0xffa040,0.6,0.5);for(let k=0;k<14;k++)spawn(P.x+(Math.random()-0.5)*1.5,0.5,P.z+(Math.random()-0.5)*1.5,(Math.random()-0.5),1+Math.random()*1.5,(Math.random()-0.5),1,0.45+Math.random()*0.35,0.08,-1.5);spawnFlash(P.x+P.vx*0.03,o.kind==='big'||o.kind==='small'?0.45:0.6,P.z+P.vz*0.03,o.kind==='big'?2.4:1.7);tone(2400,0.12,0.12,'sawtooth');tone(900,0.25,0.1,'square')}
+  if(cfg.edge==='laser'){burst(P.x,0.5,P.z,22,0xffa040,0.6,0.5);for(let k=0;k<14;k++)spawn(P.x+(Math.random()-0.5)*1.5,0.5,P.z+(Math.random()-0.5)*1.5,(Math.random()-0.5),1+Math.random()*1.5,(Math.random()-0.5),1,0.45+Math.random()*0.35,0.08,-1.5);spawnFlash(P.x+P.vx*0.03,o.kind==='big'||o.kind==='small'?0.45:0.6,P.z+P.vz*0.03,o.kind==='big'?2.4:1.7);sfx('laser_cut',0.55,1+Math.random()*0.25,60);0}
   if(o.kind==='fence'){
     setFence(ref.i);W.fenceMesh.instanceMatrix.needsUpdate=true;Phys.removeObstacle(o);
     Phys.spawnDebris(world,M.fence,ref.cx,ref.y+0.6,ref.cz,4,[0.12,0.9,Math.min(0.6,ref.len/3)],P.vx,P.vz);
-    burst(ref.cx,0.6,ref.cz,30,0xece7dc,1,0.5);noise('bandpass',2400,0.8,0.4);shake=Math.min(0.6,shake+0.15);
+    burst(ref.cx,0.6,ref.cz,30,0xece7dc,1,0.5);sfx('plank',0.8);sfx('snap',0.5,1.2);shake=Math.min(0.6,shake+0.15);
   }else if(o.kind==='hedge'){
     W.hedgeM+=ref.len;setHedge(ref.i);W.hedgeMesh.instanceMatrix.needsUpdate=true;Phys.removeObstacle(o);
     Phys.spawnDebris(world,M.hedge,ref.cx,ref.y+0.7,ref.cz,5,[0.45,0.4,0.45],P.vx,P.vz);
-    burst(ref.cx,0.6,ref.cz,34,0x2e6a2a,1,0.45);noise('bandpass',1800,0.7,0.35);shake=Math.min(0.6,shake+0.12);
+    burst(ref.cx,0.6,ref.cz,34,0x2e6a2a,1,0.45);sfx('bush',0.75,0.95,60);shake=Math.min(0.6,shake+0.12);
   }else if(o.kind==='bush'){
     setBush(ref.i);W.bushMesh.instanceMatrix.needsUpdate=true;Phys.removeObstacle(o);
     Phys.spawnDebris(world,M.hedge,ref.x,ref.y+ref.r*0.6,ref.z,4,[0.4*ref.r,0.35*ref.r,0.4*ref.r],P.vx,P.vz);
-    burst(ref.x,ref.r*0.6,ref.z,40,0x4a8a3a,ref.r,0.45);noise('bandpass',1500,0.7,0.35);shake=Math.min(0.6,shake+0.1);
+    burst(ref.x,ref.r*0.6,ref.z,40,0x4a8a3a,ref.r,0.45);sfx('bush',0.85,1.05,60);shake=Math.min(0.6,shake+0.1);
   }else{
     setTree(ref.i);W.spMesh[ref.sp].tr.instanceMatrix.needsUpdate=true;W.spMesh[ref.sp].cr.instanceMatrix.needsUpdate=true;Phys.removeObstacle(o);
     burst(ref.x,0.5,ref.z,34,0xc59a63,0.5,0.35);burst(ref.x,1.4,ref.z,14,0x6b4a2f,0.4,0.3);
-    noise('lowpass',1100,0.55,0.7);tone(55,0.45,0.4,'sine');shake=Math.min(0.9,shake+(o.kind==='big'?0.5:0.3));
+    sfx('snap',0.9,o.kind==='big'?0.8:1);sfx('wood_hit',0.9,o.kind==='big'?0.75:1);if(o.kind==='big')sfx('tree_fall',0.8);shake=Math.min(0.9,shake+(o.kind==='big'?0.5:0.3));
     spawnFall(ref);
     const now=performance.now();if(now-lastToast>900){lastToast=now;toast(o.kind==='big'?'Timmer! Stort träd fällt':'Litet träd fällt')}
   }
@@ -1311,7 +1243,7 @@ function startBail(){
   scene.attach(RIDER.root);RIDER.root.position.set(0,0,0);RIDER.root.quaternion.identity();
   bail={t:0,links,pos:new THREE.Vector3(parts[0].p.x,parts[0].p.y,parts[0].p.z),lastHit:0};
   airT=null;kickT=-1;P.boost=Math.max(0,P.boost-0.3);
-  shake=Math.min(0.9,shake+0.6);tone(90,0.35,0.4,'sine');noise('lowpass',600,0.6,0.5);toast('Krasch!',true);
+  shake=Math.min(0.9,shake+0.6);sfx('crash',0.9);sfx('body_fall',0.85);toast('Krasch!',true);
 }
 function updateBail(dt){
   const b=bail;b.t+=dt;const pose=Phys.ragdollPose();if(!pose){endBail();return}
@@ -1355,7 +1287,7 @@ function landTrick(a){
   const pts=spins*180+Math.abs(flips)*500+Math.round(a.t*30);
   W.trickPts=(W.trickPts||0)+pts;P.boost=Math.min(1,P.boost+0.12*spins+0.3*Math.abs(flips));
   const nm=names.join(' ');toast(nm.charAt(0).toUpperCase()+nm.slice(1)+'! +'+pts);
-  tone(660,0.1,0.15,'triangle');tone(880,0.12,0.15,'triangle',0.08);tone(1320,0.18,0.14,'triangle',0.16);
+  sfx('ring_seg',0.7,1.1);
 }
 // Can the board cut this obstacle right now? (called by the physics on contact)
 function canCut(o,sp,anyHeight){return !!(o.kind&&o.ref&&o.ref.alive&&sp>=TIER[o.kind]&&(anyHeight||P.y-P.gy-0.08<=o.h+0.3))}
@@ -1386,7 +1318,7 @@ function spawnFall(t){
   const sp=Math.hypot(P.vx,P.vz)||1,dx=P.vx/sp,dz=P.vz/sp;
   g.traverse(o=>{if(o.isMesh)o.castShadow=true});world.add(g);
   Phys.spawnTree(g,t,dx,dz,sp,(pos,up)=>{
-    const L2=3.4*t.s;burst(pos.x+up.x*L2,0.8,pos.z+up.z*L2,50,0x3f7f35,2*t.s,0);tone(48,0.5,0.45,'sine');noise('lowpass',500,0.4,0.5);
+    const L2=3.4*t.s;burst(pos.x+up.x*L2,0.8,pos.z+up.z*L2,50,0x3f7f35,2*t.s,0);sfx('soft_hit',0.9,0.7);
     if(Math.hypot(P.x-pos.x,P.z-pos.z)<30)shake=Math.min(0.9,shake+0.35);
   });
 }
@@ -1396,7 +1328,7 @@ function updateFalls(){}
 function handBrush(hp,dt){
   const gy=hAt(hp.x,hp.z),y=Math.max(0.15,hp.y-gy),n=W.grass.press(hp.x,hp.z,0.55,y);
   if(n){for(let q=0;q<Math.min(5,n);q++)spawn(hp.x+(Math.random()-0.5)*0.7,y,hp.z+(Math.random()-0.5)*0.7,(Math.random()-0.5)*2+P.vx*0.2,1+Math.random()*2,(Math.random()-0.5)*2+P.vz*0.2,0.4,0.62,0.18);
-    touchT-=dt;if(touchT<=0){touchT=0.09;noise('highpass',4200,1.2+Math.random()*0.4,0.08)}}
+    touchT-=dt;if(touchT<=0){touchT=0.22;sfx('bush',0.18,1.35)}}
 }
 
 // ---------- cutting grass and flower beds
@@ -1427,7 +1359,7 @@ function mow(dt){
           for(let q=0;q<6;q++)spawn(f.x,f.h,f.z,(Math.random()-0.5)*5+P.vx*0.3,2+Math.random()*3,(Math.random()-0.5)*5+P.vz*0.3,tmpC.r,tmpC.g,tmpC.b)}
       }
       if(hit){W.heads.instanceMatrix.needsUpdate=true;W.stems.instanceMatrix.needsUpdate=true;
-        const now=performance.now();if(now-lastToast>1500){lastToast=now;toast('Grannens rabatt!');tone(196,0.25,0.18,'square')}}
+        const now=performance.now();if(now-lastToast>1500){lastToast=now;toast('Grannens rabatt!');sfx('ui',0.5,0.8)}}
     }
   }
   touchedGrass=touched>0;
@@ -1488,7 +1420,7 @@ function renderEdgePick(box){
   for(const[k,e]of Object.entries(EDGES)){
     const b=mkE('button');b.setAttribute('aria-pressed',String(cfg.edge===k));
     b.appendChild(mkE('b',null,e.name));b.appendChild(mkE('span',null,e.desc));
-    b.onclick=()=>{if(cfg.edge===k)return;cfg.edge=k;store.set('hk-board',JSON.stringify(cfg));buildBoard();refreshTiers();if(!detailUI.classList.contains('hidden'))renderDetail();tone(k==='laser'?1400:520,0.1,0.08,k==='laser'?'sawtooth':'triangle')};
+    b.onclick=()=>{if(cfg.edge===k)return;cfg.edge=k;store.set('hk-board',JSON.stringify(cfg));buildBoard();refreshTiers();if(!detailUI.classList.contains('hidden'))renderDetail();sfx(k==='laser'?'laser_cut':'ui',0.5)};
     box.appendChild(b);
   }
 }
@@ -1789,13 +1721,13 @@ function recRing(){
   if(!rec||state!=='rec')return;if(rec.rings.length>=60){toast('Max 60 ringar');return}
   const p={x:+P.x.toFixed(2),z:+P.z.toFixed(2)},prev=rec.rings.length?rec.rings[rec.rings.length-1]:rec.start;
   if(Math.hypot(p.x-prev.x,p.z-prev.z)<10){toast('För nära förra ringen');return}
-  rec.rings.push(p);rec.meshes.push(ringMesh(p,prev,ringMat.next));tone(880,0.1,0.15,'triangle');updRec();
+  rec.rings.push(p);rec.meshes.push(ringMesh(p,prev,ringMat.next));sfx('ring',0.7);updRec();
 }
 function recSplit(){
   if(!rec||state!=='rec')return;const i=rec.rings.length-1;if(i<0){toast('Sätt en ring först');return}
   const k=rec.splits.indexOf(i);
   if(k>=0){rec.splits.splice(k,1);rec.meshes[i].material=ringMat.next;toast('Segmentgränsen borttagen')}
-  else{rec.splits.push(i);rec.meshes[i].material=ringMat.finish;toast('Nytt segment börjar efter den här ringen');tone(1180,0.12,0.12,'triangle')}
+  else{rec.splits.push(i);rec.meshes[i].material=ringMat.finish;toast('Nytt segment börjar efter den här ringen');sfx('ring_seg',0.7)}
   updRec();
 }
 function recUndo(){
@@ -1905,7 +1837,7 @@ function renderGarage(){
     for(const[v,name]of o.items){
       const b=mkE('button');b.setAttribute('aria-pressed',String(cfg[o.key]===v));
       if(o.color){b.className='sw';b.style.background=hex6(v);b.setAttribute('aria-label',name);b.title=name}else{b.className='pill';b.textContent=name}
-      b.onclick=()=>{cfg[o.key]=v;store.set('hk-board',JSON.stringify(cfg));buildBoard();refreshTiers();renderGarage();tone(660,0.08,0.08,'triangle')};
+      b.onclick=()=>{cfg[o.key]=v;store.set('hk-board',JSON.stringify(cfg));buildBoard();refreshTiers();renderGarage();sfx('ui',0.5)};
       row.appendChild(b);
     }
     sec.appendChild(row);
@@ -1927,7 +1859,7 @@ function passRing(k){
 function finish(){
   state='done';refreshRings();
   const t=raceT,mowed=Math.round(W.cutArea);
-  tone(523,0.18,0.2,'triangle');tone(659,0.18,0.2,'triangle',0.12);tone(784,0.35,0.2,'triangle',0.24);
+  sfx('finish',0.9);
   const rows=[];let title='I mål!';
   if(curTrack){
     const prev=segBase,edge=cfg.edge,before=lboard(curTrack,edge);
@@ -1969,7 +1901,7 @@ $('sDrop').onclick=()=>{clearRec();openTracks()};
 let view=store.get('hk-view')==='fp'?'fp':'tp';
 function toggleView(){view=view==='fp'?'tp':'fp';store.set('hk-view',view);toast(view==='fp'?'Förstapersonsvy':'Tredjepersonsvy')}
 $('bView').onclick=toggleView;
-const updMute=()=>{$('bMute').textContent=muted?'🔇':'🔊';if(master)master.gain.value=muted?0:1};
+const updMute=()=>{$('bMute').textContent=muted?'🔇':'🔊';sfxMute(muted)};
 $('bMute').onclick=()=>{muted=!muted;store.set('hk-muted',muted?'1':'0');updMute()};updMute();
 $('seed').value=store.get('hk-seed')||'Mitt kvarter';
 $('seed').addEventListener('input',()=>{showBest()});$('seed').addEventListener('change',()=>{store.set('hk-seed',$('seed').value);if(selWorld==='gen'&&state==='menu')prepareWorld(currentKey(),true)});
@@ -2025,10 +1957,10 @@ function frame(t){
   let active=false;
   if(state==='countdown'){
     const before=Math.ceil(cdT);cdT-=dt;const now=Math.ceil(cdT);
-    if(now!==before&&now>0)tone(440,0.15,0.2,'triangle');
+    if(now!==before&&now>0)sfx('tick',0.8);
     if(cdT<=0){state='race';raceT=0;raceWall0=performance.now();raceStart=null;
       if(Net.mode==='shared'&&curTrack&&curTrack.id){const tid=curTrack.id;Backend.startRun(tid).then(id=>{if(curTrack&&curTrack.id===tid)raceStart=id}).catch(()=>{raceStart=null})}
-     big.textContent='KÖR!';big.style.opacity=1;tone(880,0.3,0.25,'triangle');setTimeout(()=>{if(big.textContent==='KÖR!')big.style.opacity=0},700)}
+     big.textContent='KÖR!';big.style.opacity=1;sfx('go',0.9);setTimeout(()=>{if(big.textContent==='KÖR!')big.style.opacity=0},700)}
     else{big.textContent=String(now);big.style.opacity=1}
   }
   if(playing||state==='done'){
@@ -2039,7 +1971,7 @@ function frame(t){
       if(c&&Math.hypot(P.x-c.x,P.z-c.z)<4.3){
         passRing(cpIdx);cpIdx++;
         if(cpIdx>=W.route.length)finish();
-        else{tone(660,0.12,0.18,'triangle');tone(990,0.18,0.15,'triangle',0.08);refreshRings()}
+        else{sfx('ring',0.8);refreshRings()}
       }
     }
   }
@@ -2138,7 +2070,7 @@ function frame(t){
   showMinimap(state!=='menu'&&state!=='garage'&&!hud.classList.contains('hidden'));
   if(toastT>0){toastT-=dt;if(toastT<=0)$('toast').style.opacity=0}
   mowLevel*=Math.exp(-4*dt);
-  audioFrame((playing||state==='done'||state==='garage')&&!muted,state==='garage'?0:sp,!!P.bst,!!P.grounded,mowLevel,cfg.edge==='laser'&&(playing||state==='garage')&&!muted,!!active&&!muted);
+  audioFrame((playing||state==='done'||state==='garage')&&!muted,state==='garage'?0:sp,!!P.bst,!!P.grounded,mowLevel,cfg.edge==='laser'&&(playing||state==='garage')&&!muted,!!active&&!muted,dt);
 
   if(W.grass)W.grass.update(camera.position,t/1000,SUN_DIR);
   if(import.meta.env.DEV&&window.__hkCam)window.__hkCam(camera,board);
@@ -2152,9 +2084,9 @@ function frame(t){
 requestAnimationFrame(frame);
 // ?perf=1 shows the measurement overlay (works in the published game too, e.g. on a phone)
 if(/[?&]perf=1/.test(location.search)){Perf.enableGpu(renderer);Perf.showOverlay(()=>({träd:W&&W.trees?W.trees.length:0,kroppar:Phys.colliderCount(),skugga:shadowLvl,gräs:grassQ,pr:prNow}))}
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&AC)AC.suspend();else if(AC&&state!=='menu')AC.resume()});
+document.addEventListener('visibilitychange',()=>{sfxPause(document.hidden)});
 // debugging in development mode
-if(import.meta.env.DEV)window.__hk={P,get W(){return W},get state(){return state},keys,Phys,get shape(){return curShape},cfg,renderer,sun,scene,camera,RIDER,Backend,get Net(){return Net},get riderModel(){return riderModel},board,startBail,get bail(){return bail},get POST(){return POST},unlockBench(){benchLock=false}};
+if(import.meta.env.DEV)window.__hk={P,get W(){return W},get state(){return state},keys,Phys,get shape(){return curShape},cfg,renderer,sun,scene,camera,RIDER,Backend,sfxState,get Net(){return Net},get riderModel(){return riderModel},board,startBail,get bail(){return bail},get POST(){return POST},unlockBench(){benchLock=false}};
 // dev only: benchmark. Builds a saved place from tests/fixtures/<name>.json with fixed settings, renders
 // two fixed views for exact counts, then rides on autopilot along the generated route and records every frame.
 if(import.meta.env.DEV)window.__hkBench=async(name,rideSec=8,steps=480)=>{

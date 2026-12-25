@@ -9,6 +9,7 @@ const libs = [
   { name: 'postprocessing (pmndrs)', pkg: 'postprocessing', url: 'https://github.com/pmndrs/postprocessing', file: 'LICENSE.md' },
   { name: 'N8AO', pkg: 'n8ao', url: 'https://github.com/N8python/n8ao' },
   { name: 'three-mesh-bvh', pkg: 'three-mesh-bvh', url: 'https://github.com/gkjohnson/three-mesh-bvh' },
+  { name: 'howler.js', pkg: 'howler', url: 'https://howlerjs.com', file: 'LICENSE.md' },
   { name: 'stats-gl', pkg: 'stats-gl', url: 'https://github.com/RenaudRohlinger/stats-gl', mit: 'Renaud Rohlinger' },
   { name: 'Workbox (service worker, via vite-plugin-pwa)', pkg: 'workbox-window', url: 'https://developer.chrome.com/docs/workbox' },
   { name: 'vite-plugin-pwa', pkg: 'vite-plugin-pwa', url: 'https://vite-pwa-org.netlify.app' },
@@ -24,6 +25,7 @@ for (const l of libs) {
   catch { if (!l.mit) throw new Error('no LICENSE for ' + l.pkg); lic = MIT(l.mit); }
   out += `${'='.repeat(72)}\n${l.name} ${pj.version} — ${pj.license} — ${l.url}\n${'='.repeat(72)}\n\n${lic.trim()}\n\n`;
 }
+out += `${'='.repeat(72)}\nSounds: Kenney (kenney.nl) and Freesound contributors, all CC0 1.0 — full list in sfx/CREDITS.txt\n`;
 out += `${'='.repeat(72)}\nRider model: Universal Base Characters by Quaternius — CC0 1.0 — https://quaternius.com\n`;
 out += `${'='.repeat(72)}\nMap data © OpenStreetMap contributors, ODbL — https://www.openstreetmap.org/copyright\nElevation: Terrain Tiles (Mapzen / AWS Open Data) — https://registry.opendata.aws/terrain-tiles/\n`;
 mkdirSync('public', { recursive: true });
