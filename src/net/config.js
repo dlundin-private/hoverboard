@@ -7,4 +7,4 @@ export const SUPABASE_ANON_KEY = 'sb_publishable_X9nUBDh46RVqRkHVH8eZKQ_5jRGOqSh
 
 // hCaptcha site key (public, like the key above) for the anonymous sign-in. Empty = no captcha.
 // The matching secret key is entered in Supabase (Authentication > Attack Protection), never here.
-export const HCAPTCHA_SITEKEY = '';
+export const HCAPTCHA_SITEKEY = '0a58cde4-ddf4-41a8-8fe0-643ef49298a2';
