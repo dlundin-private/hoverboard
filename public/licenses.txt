@@ -539,6 +539,7 @@ SOFTWARE.
 Sounds: Kenney (kenney.nl) and Freesound contributors, all CC0 1.0 — full list in sfx/CREDITS.txt
 ========================================================================
 Rider model: Universal Base Characters by Quaternius — CC0 1.0 — https://quaternius.com
+Rider kick-off motion: Universal Animation Library by Quaternius — CC0 1.0 — https://quaternius.com
 ========================================================================
 Map data © OpenStreetMap contributors, ODbL — https://www.openstreetmap.org/copyright
 Elevation: Terrain Tiles (Mapzen / AWS Open Data) — https://registry.opendata.aws/terrain-tiles/

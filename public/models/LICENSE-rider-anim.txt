@@ -1,0 +1,3 @@
+Rider kick-off motion: Universal Animation Library by Quaternius (https://quaternius.com).
+License: CC0 1.0 Universal, https://creativecommons.org/publicdomain/zero/1.0/
+Extracted by scripts/anim-asset.mjs (sprint and jog clips, selected bones).

@@ -197,7 +197,7 @@ export function createRider(mats) {
   }
 
   const boxMesh = skinify(root);
-  return { root, update, boxMesh, bones: { hips, spine, chest, neck, armL, armR, legL, legR }, get shift() { return S.shift; } };
+  return { root, update, boxMesh, bones: { hips, spine, chest, neck, armL, armR, legL, legR }, get shift() { return S.shift; }, get kw() { return Math.max(0, Math.min(1, S.kw || 0)); } };
 }
 
 // All the body parts (about 30 boxes and spheres) drawn as one skinned mesh: each part is rigidly

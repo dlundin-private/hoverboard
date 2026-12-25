@@ -7,13 +7,28 @@
 //  2. every frame: each model bone gets the game bone's world rotation times that offset, and the
 //     pelvis follows the game's hips.
 // The body is coloured with the game's suit material; the helmet and visor ride on the head bone.
+//
+// Kicking off blends in motion capture: the upper body and the push foot's ankle follow the sprint
+// clip of Quaternius' Universal Animation Library (CC0, public/models/rider-anim.json, made by
+// scripts/anim-asset.mjs). Each bone takes the clip's change from the clip's rest pose, applied to the
+// rider's own rest pose (the two bodies are built a little differently). The clip runs in step with the
+// push, and the legs stay on the game's IK so the feet meet the board and the ground.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0), FWD = new THREE.Vector3(0, 0, 1);
 
-export async function loadRiderModel(rider, mats, url = 'models/rider.gltf') {
-  const gltf = await new GLTFLoader().loadAsync(url);
+// bones that follow the clip while pushing (the legs stay on the IK; the push foot's ankle and toes join in)
+const MOCAP_BONES = ['spine_01', 'spine_02', 'spine_03', 'neck_01', 'Head', 'clavicle_l', 'upperarm_l', 'lowerarm_l', 'hand_l',
+  'clavicle_r', 'upperarm_r', 'lowerarm_r', 'hand_r', 'foot_r', 'ball_r'];
+// The clip frame where its right foot starts a push (furthest forward), matched to the game's plant at phase 0.2.
+const PLANT_PHASE = 0.2;
+
+export async function loadRiderModel(rider, mats, url = 'models/rider.gltf', animUrl = 'models/rider-anim.json') {
+  const [gltf, anim] = await Promise.all([
+    new GLTFLoader().loadAsync(url),
+    fetch(animUrl).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+  ]);
   const model = gltf.scene;
   let body = null;
   model.traverse((o) => { if (o.isSkinnedMesh) { body = o; } });
@@ -21,6 +36,9 @@ export async function loadRiderModel(rider, mats, url = 'models/rider.gltf') {
   body.material = mats.suit; body.castShadow = true; body.receiveShadow = false; body.frustumCulled = false;
   const bone = (n) => model.getObjectByName(n);
   const B = rider.bones, root = rider.root;
+  // the rider's own rest rotations, before the retargeting below turns the bones
+  const restModel = new Map();
+  for (const n of MOCAP_BONES) { const b = bone(n); if (b) restModel.set(n, b.quaternion.clone()); }
   root.add(model);
   root.updateWorldMatrix(true, true);
 
@@ -69,13 +87,34 @@ export async function loadRiderModel(rider, mats, url = 'models/rider.gltf') {
 
   rider.boxMesh.visible = false;   // the box rider stays as the skeleton only
 
+  // motion capture: per bone, the clip's rest inverse and the rider's rest, so a clip frame becomes rest * (clipRest^-1 * frame)
+  const clip = anim && anim.clips && anim.clips.sprint;
+  const mocap = clip ? MOCAP_BONES.filter((n) => bone(n) && clip.bones[n] && anim.rest[n]).map((n) => ({
+    b: bone(n), restM: restModel.get(n), restInv: new THREE.Quaternion().fromArray(anim.rest[n]).invert(), seq: clip.bones[n],
+  })) : [];
+  const qf0 = new THREE.Quaternion(), qf1 = new THREE.Quaternion(), qt = new THREE.Quaternion();
+  let lastPhase = PLANT_PHASE;
+
   return {
     model,
-    update() {
+    /** kick: { kw: how much of the push pose shows (0..1), phase: the push phase 0..1 or -1 } */
+    update(kick) {
       root.updateWorldMatrix(true, true);
       // pelvis position follows the hips
       hips.localToWorld(va.copy(pelvisOff)); pelvis.parent.worldToLocal(va); pelvis.position.copy(va);
       for (const m of map) { m.g.getWorldQuaternion(qa); setWorldQuat(m.b, qa.multiply(m.off)); }
+      const kw = kick ? kick.kw : 0;
+      if (!mocap.length || !(kw > 0.01)) return;
+      if (kick.phase >= 0) lastPhase = kick.phase;
+      // one push is one full clip cycle (right stride and left stride), in step with the plant
+      const fr = (((clip.footFwdA + (lastPhase - PLANT_PHASE) * clip.frames) % clip.frames) + clip.frames) % clip.frames;
+      const f0 = Math.floor(fr), f1 = (f0 + 1) % clip.frames, u = fr - f0, w = Math.min(1, kw);
+      for (const m of mocap) {
+        qf0.fromArray(m.seq, f0 * 4); qf1.fromArray(m.seq, f1 * 4); qf0.slerp(qf1, u);
+        qt.copy(m.restM).multiply(qa.copy(m.restInv).multiply(qf0));
+        m.b.quaternion.slerp(qt, w);
+      }
+      model.updateMatrixWorld(true);
     },
   };
 }
