@@ -1619,9 +1619,10 @@ function saveRun(tid,edge,entry){
 }
 // shared mode: every finished run is stored (leaderboards and play counts come from these)
 function recordRun(tid,edge,total,segs){
-  const row={track_id:tid,edge,shape:cfg.shape,total:+total.toFixed(3),segs:segs.map(v=>ok(v)?+v.toFixed(3):null)};
+  const row={track_id:tid,edge,shape:cfg.shape,total:+total.toFixed(3),segs:segs.map(v=>ok(v)?+v.toFixed(3):null),start_id:raceStart};
   addRun(Net.runs,Net.plays,{...row,user_id:Net.me,created_at:new Date().toISOString()},Date.now()-21*864e5);netChanged();
-  Backend.insertRun(row).catch(()=>toast('Tiden kunde inte sparas',true));
+  if(!raceStart){toast('Tiden sparades bara här: ingen kontakt med servern vid start',true);return}
+  raceStart=null;Backend.insertRun(row).catch(()=>toast('Tiden kunde inte sparas',true));
 }
 async function saveTrack(tr){
   if(Net.mode==='local'){const data={name:tr.name,world:tr.world,worldLabel:tr.worldLabel,start:tr.start,rings:tr.rings,splits:tr.splits,segNames:tr.segNames,author:'local',created:Date.now(),len:Math.round(tr.len)};
@@ -1836,6 +1837,7 @@ async function doSave(){
 }
 
 // ---------- game flow
+let raceWall0=0,raceStart=null;   // race clock (real time) and the database's start ticket
 let state='menu',mode='race',raceT=0,cdT=0,cpIdx=0,orbit=0,gOrbit=0,curTrack=null,ringTimes=[],raceSegs=[],segBase=null;
 function refreshRings(){
   const show=mode==='race'&&(state==='race'||state==='countdown'||state==='done');
@@ -2024,14 +2026,16 @@ function frame(t){
   if(state==='countdown'){
     const before=Math.ceil(cdT);cdT-=dt;const now=Math.ceil(cdT);
     if(now!==before&&now>0)tone(440,0.15,0.2,'triangle');
-    if(cdT<=0){state='race';raceT=0;big.textContent='KÖR!';big.style.opacity=1;tone(880,0.3,0.25,'triangle');setTimeout(()=>{if(big.textContent==='KÖR!')big.style.opacity=0},700)}
+    if(cdT<=0){state='race';raceT=0;raceWall0=performance.now();raceStart=null;
+      if(Net.mode==='shared'&&curTrack&&curTrack.id){const tid=curTrack.id;Backend.startRun(tid).then(id=>{if(curTrack&&curTrack.id===tid)raceStart=id}).catch(()=>{raceStart=null})}
+     big.textContent='KÖR!';big.style.opacity=1;tone(880,0.3,0.25,'triangle');setTimeout(()=>{if(big.textContent==='KÖR!')big.style.opacity=0},700)}
     else{big.textContent=String(now);big.style.opacity=1}
   }
   if(playing||state==='done'){
     {const endP=Perf.mark('physics');physics(dt,state==='done'||bail?NOINPUT:readInput());endP()}if(bail)updateBail(dt);P.simT=(P.simT||0)+dt;
     active=mow(dt);
     if(state==='race'){
-      raceT+=dt;const c=W.route[cpIdx];
+      raceT=(performance.now()-raceWall0)/1000;const c=W.route[cpIdx];   // real time, so a slow frame rate gives no advantage
       if(c&&Math.hypot(P.x-c.x,P.z-c.z)<4.3){
         passRing(cpIdx);cpIdx++;
         if(cpIdx>=W.route.length)finish();
@@ -2150,7 +2154,7 @@ requestAnimationFrame(frame);
 if(/[?&]perf=1/.test(location.search)){Perf.enableGpu(renderer);Perf.showOverlay(()=>({träd:W&&W.trees?W.trees.length:0,kroppar:Phys.colliderCount(),skugga:shadowLvl,gräs:grassQ,pr:prNow}))}
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&AC)AC.suspend();else if(AC&&state!=='menu')AC.resume()});
 // debugging in development mode
-if(import.meta.env.DEV)window.__hk={P,get W(){return W},get state(){return state},keys,Phys,get shape(){return curShape},cfg,renderer,sun,scene,camera,RIDER,get riderModel(){return riderModel},board,startBail,get bail(){return bail},get POST(){return POST},unlockBench(){benchLock=false}};
+if(import.meta.env.DEV)window.__hk={P,get W(){return W},get state(){return state},keys,Phys,get shape(){return curShape},cfg,renderer,sun,scene,camera,RIDER,Backend,get Net(){return Net},get riderModel(){return riderModel},board,startBail,get bail(){return bail},get POST(){return POST},unlockBench(){benchLock=false}};
 // dev only: benchmark. Builds a saved place from tests/fixtures/<name>.json with fixed settings, renders
 // two fixed views for exact counts, then rides on autopilot along the generated route and records every frame.
 if(import.meta.env.DEV)window.__hkBench=async(name,rideSec=8,steps=480)=>{

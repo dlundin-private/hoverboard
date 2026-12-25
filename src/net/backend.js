@@ -56,6 +56,11 @@ export async function deleteTrack(id) {
   check(await sb.from('tracks').delete().eq('id', id));
 }
 
+/** A start ticket for a race (the database notes its own clock; see supabase/2026-12-25-run-checks.sql). */
+export async function startRun(track) {
+  return check(await sb.rpc('start_run', { track }));
+}
+
 export async function insertRun(row) {
   check(await sb.from('runs').insert(row));
 }
