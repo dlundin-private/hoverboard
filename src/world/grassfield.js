@@ -68,9 +68,10 @@ function bladeMaterial(uniforms, kind) {
         float inside=step(0.0,muv.x)*step(muv.x,1.0)*step(0.0,muv.y)*step(muv.y,1.0);
         // variation: clumps (about 4 m), tufts (about 1 m) and the odd low patch, so the field is not uniform
         float clump=vnoise(bp*0.26), tuft=vnoise(bp*0.95+3.7), patchy=vnoise(bp*0.06+11.0);
-        float hv=mix(0.5,1.3,smoothstep(0.15,0.85,clump))*(0.78+0.44*tuft)*mix(0.45,1.0,smoothstep(0.18,0.4,patchy));
+        float hv=mix(0.55,1.1,smoothstep(0.15,0.85,clump))*(0.85+0.3*tuft)*mix(0.45,1.0,smoothstep(0.18,0.4,patchy));
         float seed=step(0.94,gh(cid+21.7));                      // a few tall stalks with seed heads
-        float h=m.r*${MAX_H.toFixed(2)}*inside*(0.6+0.5*gh(cid+3.1))*hv*(1.0+seed*0.45);
+        float h=m.r*${MAX_H.toFixed(2)}*inside*(0.6+0.5*gh(cid+3.1))*hv*(1.0+seed*0.3);
+        h=min(h,m.r*${MAX_H.toFixed(2)}*1.25);                    // tallest stalks about 2 m, never a wall at eye height
         // fade the layer in/out at its radii so the two layers blend
         float fade=smoothstep(uR0-4.0,uR0,dist)*(1.0-smoothstep(uR1-6.0,uR1,dist));
         ${near ? 'fade=1.0-smoothstep(uR1-6.0,uR1,dist);' : ''}

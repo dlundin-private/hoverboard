@@ -1159,8 +1159,10 @@ function physics(dt,inp){
   {const upY=1-2*(P.q.x*P.q.x+P.q.z*P.q.z);
     safeT-=dt;if(safeT<=0&&P.grounded&&upY>0.9&&spNow>2){safeT=0.4;let free=true;nearObs(P.x,P.z,2.5,o=>{if(o.t!=='bed'&&o.h&&(!o.ref||o.ref.alive)&&obsOverlap(o,P.x-1.5,P.x+1.5,P.z-1.5,P.z+1.5,0))free=false});if(free)safePos={x:P.x,z:P.z,h:P.h}}
     const stuck=inp.thr!==0&&spNow<0.4&&P.impact>0.2;
-    stuckT=upY<0.45?stuckT+dt:stuck?stuckT+dt*0.5:Math.max(0,stuckT-dt);
-    if(upY<0.45&&stuckT>0.6){stuckT=0;startBail()}
+    // lying on its side only counts at the ground: in the air a flip is meant to turn the board over
+    const lying=upY<0.45&&P.y-P.gy<0.8;
+    stuckT=lying?stuckT+dt:stuck?stuckT+dt*0.5:Math.max(0,stuckT-dt);
+    if(lying&&stuckT>0.6){stuckT=0;startBail('tipped')}
     else if(stuckT>1.2&&safePos){stuckT=0;kickT=-1;Phys.placeBoard(safePos.x,safePos.z,safePos.h,curShape,hAt(safePos.x,safePos.z));toast('Tillbaka på banan')}}
   // stiff springs need short steps: split long frames (low frame rate) into substeps
   const n=dt>0.019?2:1;let landed=0,jumped=false,impact=0;
@@ -1179,11 +1181,12 @@ function physics(dt,inp){
   {const gH=hAt(P.x,P.z),out=P.x<W.minX-60||P.x>W.maxX+60||P.z<W.minZ-60||P.z>W.maxZ+60;
     if(P.y<gH-3||out||!isFinite(P.y)){console.warn('hoverklipp: board rescued',{x:+P.x.toFixed(1),y:+P.y.toFixed(1),z:+P.z.toFixed(1),ground:+gH.toFixed(1),place:W.label});
       const sp=safePos||{x:W.start.x,z:W.start.z,h:P.h};Phys.placeBoard(sp.x,sp.z,sp.h,curShape,hAt(sp.x,sp.z));stuckT=0;kickT=-1;airT=null;toast('Tillbaka på banan')}}
-  if(impact>GT.knock&&!bail)startBail();   // a hard knock (over 11 m/s lost at once) throws you off
+  if(impact>GT.knock&&!bail)startBail('knock '+impact.toFixed(1)+' '+(P.hitKinds||[]).join(','));   // a hard knock (over 11 m/s lost at once) throws you off
   // tricks: integrate rotation while airborne, judge the landing
   // flips only after the throttle has been released once in the air, so holding W over a ramp does not flip you
   if(!P.grounded){if(!airT)airT={yaw:0,pitch:0,t:0,armed:false};if(inp.thr===0)airT.armed=true;airT.yaw+=P.wy*dt;airT.pitch+=P.wr*dt;airT.t+=dt}
   else if(airT){landTrick(airT);airT=null}
+  if(import.meta.env.DEV)window.__air=airT&&{...airT,g:P.grounded,thr:inp.thr};
   P.bst=boosting;
   let acc=0;if(inp.thr>0)acc=17*inp.thr;else if(inp.thr<0)acc=28*inp.thr;if(boosting)acc+=E.bAcc;
   P.steerS+=(inp.steer-P.steerS)*Math.min(1,8*dt);P.accS+=(acc-P.accS)*Math.min(1,5*dt);
@@ -1229,7 +1232,8 @@ function ragLinks(){const b=RIDER.bones;return[
   ['pelvis',b.hips,null,0.3,0.13,0,11],['belly',b.spine,'pelvis',0.26,0.12,0.12,9],['chest',b.chest,'belly',0.34,0.14,0.14,12],['head',b.neck,'chest',0.36,0.17,0.14,5],
   ['uarmL',b.armL.sh,'chest',0.3,0.055,-0.15,2.2],['farmL',b.armL.el,'uarmL',0.34,0.05,-0.16,1.6],['uarmR',b.armR.sh,'chest',0.3,0.055,-0.15,2.2],['farmR',b.armR.el,'uarmR',0.34,0.05,-0.16,1.6],
   ['thighL',b.legL.th,'pelvis',0.45,0.075,-0.225,7],['shinL',b.legL.kn,'thighL',0.5,0.065,-0.24,4],['thighR',b.legR.th,'pelvis',0.45,0.075,-0.225,7],['shinR',b.legR.kn,'thighR',0.5,0.065,-0.24,4]]}
-function startBail(){
+function startBail(why=''){
+  if(import.meta.env.DEV)window.__lastBail=why;
   if(bail||!(state==='race'||state==='free'||state==='rec'))return;
   board.updateMatrixWorld(true);
   const links=ragLinks(),parts=[],joints=[];
@@ -1276,7 +1280,7 @@ let airT=null;
 function landTrick(a){
   const spins=Math.round(Math.abs(a.yaw)/Math.PI),flips=Math.round(a.pitch/(Math.PI*2));
   const flipOk=Math.abs(a.pitch-flips*Math.PI*2)<1.1;
-  {const up0=1-2*(P.q.x*P.q.x+P.q.z*P.q.z);if(up0<GT.landTilt||Math.abs(a.pitch-flips*Math.PI*2)>1.7){startBail();return}}
+  {const up0=1-2*(P.q.x*P.q.x+P.q.z*P.q.z);if(up0<GT.landTilt||Math.abs(a.pitch-flips*Math.PI*2)>1.7){startBail('landing up='+up0.toFixed(2)+' pitch='+a.pitch.toFixed(2));return}}
   if(!spins&&!flips){if(a.t>1.4){W.trickPts=(W.trickPts||0)+Math.round(a.t*40);toast('Stor luft! +'+Math.round(a.t*40))}return}
   const upY=1-2*(P.q.x*P.q.x+P.q.z*P.q.z),sp=Math.hypot(P.vx,P.vz);
   let off=Math.abs(Math.atan2(Math.sin(Math.atan2(P.vx,P.vz)-P.h),Math.cos(Math.atan2(P.vx,P.vz)-P.h)));
@@ -1936,7 +1940,7 @@ let benchLock=false,benchDrive=null;
 const W_DEBUG={};if(import.meta.env.DEV)window.__hkDebug=W_DEBUG;
 if(IS_PHONE)setLodRadius(60);   // phones: full detail and shadows only within 60 m
 // game-side tuning values (see src/dev/tune.js): knock that throws you off (m/s), lowest board uprightness on landing
-const GT={knock:11,landTilt:0.5,cutLoss:1};
+const GT={knock:11,landTilt:0.2,cutLoss:1};   // landTilt: board up-component below this at touchdown (about 78° off) throws you off
 if(/[?&]tune=1/.test(location.search))import('./dev/tune.js').then(m=>m.openTuning(GT));
 // level-of-detail centre: where the sun's shadow box is (around the player and a bit ahead), the map centre in the menu
 function lodTick(force){if(!W||!W.lods)return;const menu=state==='menu';lodUpdate(W.lods,menu?0:P.x+Math.sin(P.h)*25,menu?0:P.z+Math.cos(P.h)*25,force)}

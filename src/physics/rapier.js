@@ -166,8 +166,11 @@ function addObstacle(o, W) {
   desc.setFriction(0.1).setRestitution(0.3).setCollisionGroups(GROUP_WORLD);
   // hedges and bushes are soft: they do not bounce back
   if (o.kind === 'hedge' || o.kind === 'bush') desc.setRestitution(0).setFriction(0.4);
+  // bushes do not stop the board: below cutting speed it ploughs through them and slows down (see stepBoard)
+  if (o.kind === 'bush') desc.setSensor(true);
   if (o.t === 'r') desc.setRestitution(0).setFriction(0.15);
   o._col = S.world.createCollider(desc);
+  (S.obsByCol || (S.obsByCol = new Map())).set(o._col.handle, o.t === 'p' ? 'house' : o.t === 'r' ? 'ramp' : o.t === 'b' ? 'box' : o.t === 'o' ? 'wall' : o.t);
   if (o.kind) S.cutMap.set(o._col.handle, o);
 }
 
@@ -261,12 +264,14 @@ export function stepBoard(dt, ctl, out) {
     _r.copy(corner).applyQuaternion(_q); _p.set(t.x + _r.x, t.y + _r.y, t.z + _r.z);
     const o = corner.z > 0 ? ahead : 0;
     const org = { x: _p.x + _up.x * RAY_UP + _fwd.x * o, y: _p.y + _up.y * RAY_UP + _fwd.y * o, z: _p.z + _up.z * RAY_UP + _fwd.z * o };
-    let hit = world.castRayAndGetNormal(new RAPIER.Ray(org, down), RAY_LEN + RAY_UP, false, undefined, undefined, S.col, b, seeThrough);
+    let hit = world.castRayAndGetNormal(new RAPIER.Ray(org, down), RAY_LEN + RAY_UP, false, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, S.col, b, seeThrough);
     let d = hit ? hit.timeOfImpact - RAY_UP : 0;
     // On a steep slope a corner can end up below the ground, so its ray starts under the surface and misses
     // (or reads a negative distance). Then measure from well above, straight down, and project onto the board's up.
     // a ray that starts inside an obstacle (a hedge the board has sunk into) says nothing useful: skip it
     if (hit && d < 0 && !(S.groundCol && hit.collider && hit.collider.handle === S.groundCol.handle)) continue;
+    // only a roughly upright board may measure from above: upside down in a flip it would read as landed metres up
+    if ((!hit || d < 0) && _up.y < 0.5) continue;
     if (!hit || d < 0) {
       const top = { x: _p.x, y: _p.y + 3, z: _p.z };
       const h2 = world.castRayAndGetNormal(new RAPIER.Ray(top, { x: 0, y: -1, z: 0 }), 3 + RAY_LEN, false, undefined, undefined, S.col, b, (c2) => c2 === S.groundCol || c2.handle === (S.groundCol && S.groundCol.handle));
@@ -290,7 +295,7 @@ export function stepBoard(dt, ctl, out) {
   // ground height in the air too: ray straight down from the center
   let groundY = gy;
   {
-    const hit = world.castRay(new RAPIER.Ray({ x: t.x, y: t.y, z: t.z }, { x: 0, y: -1, z: 0 }), 60, true, undefined, undefined, S.col, b);
+    const hit = world.castRay(new RAPIER.Ray({ x: t.x, y: t.y, z: t.z }, { x: 0, y: -1, z: 0 }), 60, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, S.col, b);
     groundY = hit ? t.y - hit.timeOfImpact : S.gy;
   }
   S.gy = groundY;
@@ -354,8 +359,12 @@ export function stepBoard(dt, ctl, out) {
     const side = _a.set(1, 0, 0).applyQuaternion(_q);
     if (ctl.flip) {
       const ws = _w.dot(side);
-      _w.addScaledVector(side, (ctl.flip * 6.5 - ws) * Math.min(1, 8 * dt));
-    } else if (_up.y > 0.35) {
+      _w.addScaledVector(side, (ctl.flip * 7.5 - ws) * Math.min(1, 8 * dt));
+    } else if (_up.y <= 0.35) {
+      // a flip that is under way keeps turning (at least 5 rad/s) until the board is nearly upright again
+      const ws = _w.dot(side);
+      if (Math.abs(ws) > 1 && Math.abs(ws) < 5) _w.addScaledVector(side, (Math.sign(ws) * 5 - ws) * Math.min(1, 8 * dt));
+    } else {
       const err = _p.copy(_up).cross(UP);
       const wPerp = _right.copy(_w).addScaledVector(UP, -_w.y);
       _w.addScaledVector(err, 30 * dt).addScaledVector(wPerp, -9 * dt);
@@ -379,16 +388,30 @@ export function stepBoard(dt, ctl, out) {
       world.contactPair(S.col, c2, (m) => { for (let i = 0; i < m.numContacts(); i++) if (m.contactDist(i) < 0.05) touch = true; });
       if (touch && ctl.canCut(o, preSp)) cuts.push(o);
     });
+    // bushes (sensors): cut them at cutting speed, otherwise plough through and lose speed
+    let inBush = false;
+    world.intersectionPairsWith(S.col, (c2) => {
+      const o = S.cutMap.get(c2.handle); if (!o || o.kind !== 'bush' || cuts.includes(o)) return;
+      if (ctl.canCut(o, preSp)) cuts.push(o); else inBush = true;
+    });
+    out.inBush = inBush;
     if (cuts.length) {
       for (const o of cuts) removeObstacle(o);
       b.setLinvel(pre, true); b.setAngvel(preW, true); post = pre;
+    } else if (inBush) {
+      const k = Math.exp(-2.2 * dt), v = b.linvel();
+      b.setLinvel({ x: v.x * k, y: v.y, z: v.z * k }, true); post = b.linvel();
     }
   }
   let impact = cuts.length ? 0 : Math.hypot(post.x - pre.x, post.z - pre.z);
   // hitting something soft (hedge, bush) only slows you down; it counts as a third of a hard knock
   if (impact > 0) {
     let hard = false, any = false;
-    world.contactPairsWith(S.col, (c2) => { if (S.groundCol && c2.handle === S.groundCol.handle) return; any = true; const o = S.cutMap.get(c2.handle); if (!o || (o.kind !== 'hedge' && o.kind !== 'bush')) hard = true; });
+    const hit = [];
+    world.contactPairsWith(S.col, (c2) => { if (S.groundCol && c2.handle === S.groundCol.handle) return; any = true; const o = S.cutMap.get(c2.handle); hit.push(o ? o.kind : (S.obsByCol && S.obsByCol.get(c2.handle)) || 'other'); if (!o || (o.kind !== 'hedge' && o.kind !== 'bush')) hard = true; });
+    out.hitKinds = hit;
+    // a ramp turns the board upward rather than stopping it: count only the speed really lost, not the change of direction
+    if (hit.length && hit.every((k) => k === 'ramp')) impact = Math.max(0, Math.hypot(pre.x, pre.y, pre.z) - Math.hypot(post.x, post.y, post.z));
     if (any && !hard) impact *= TUNE.softKnock;
   }
 
