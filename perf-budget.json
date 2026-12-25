@@ -17,8 +17,8 @@
       "views.ground.tris": 2020000,
       "views.ground.calls": 124,
       "views.over.tris": 2050000,
-      "shadowCasters": 1300,
-      "colliders": 180
+      "shadowCasters": 1700,
+      "colliders": 350
     },
     "gamla-stan": {
       "views.ground.tris": 1680000,
