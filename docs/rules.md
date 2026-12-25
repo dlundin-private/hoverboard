@@ -136,3 +136,5 @@ Segment `k` ends at ring `splits[k]` (the last segment at the last ring) and sta
 - Race time is real time (wall clock), so a low frame rate gives no advantage.
 - SQL: supabase/2026-12-25-run-checks.sql (also appended to schema.sql).
 - All sound goes through a gentle high shelf (-6 dB above about 5 kHz), a low-pass at 11 kHz and a soft compressor (threshold -20 dB, ratio 3) so nothing is harsh on the ears.
+- Grass is drawn in three layers that follow the camera: near (to about 22 m, four-segment blades), mid (to about 62 m) and far (to about 110-140 m by quality, one triangle per blade, fading out over 30 m). Blades vary by clumps (about 4 m), tufts (about 1 m) and low patches, lean together in tufts, come in blue-green, yellow-green and olive fields with dry tips here and there, and about 6 % are tall seed stalks with golden heads. The ground under grass carries the same kind of patchy colour.
+- Fog while riding: desktops 150-560 m, phones 90-360 m.

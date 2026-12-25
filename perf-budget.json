@@ -14,9 +14,9 @@
       "colliders": 660
     },
     "klappen": {
-      "views.ground.tris": 2020000,
+      "views.ground.tris": 2240000,
       "views.ground.calls": 124,
-      "views.over.tris": 2050000,
+      "views.over.tris": 2250000,
       "shadowCasters": 1700,
       "colliders": 350
     },

@@ -62,7 +62,8 @@ const sky=new THREE.Mesh(new THREE.SphereGeometry(300,32,16),new THREE.ShaderMat
 sky.renderOrder=-1;sky.frustumCulled=false;scene.add(sky);
 const camera=new THREE.PerspectiveCamera(62,1,0.08,260);
 // the menu looks far: larger near plane there, otherwise flat surfaces fight over depth and flicker
-function setRange(far){scene.fog.near=far?180:90;scene.fog.far=far?680:360;camera.far=far?760:400;camera.near=far?2:0.08;camera.updateProjectionMatrix()}
+// riding: desktops see further (fog 150-560 m) than phones (90-360 m)
+function setRange(far){const ph=window.matchMedia('(pointer:coarse)').matches;scene.fog.near=far?180:(ph?90:150);scene.fog.far=far?680:(ph?360:560);camera.far=far?760:(ph?400:620);camera.near=far?2:0.08;camera.updateProjectionMatrix()}
 const camRay=new THREE.Raycaster();camRay.firstHitOnly=true;
 let POST=null;
 // iOS can drop the WebGL context when memory runs short; the picture would then freeze. Say so and start again.
@@ -145,7 +146,8 @@ const M={
 const GROUND_U={uGMask:{value:new THREE.DataTexture(new Uint8Array(4),1,1)},uGMaskB:{value:new THREE.Vector4(0,0,1,1)},uGDry:{value:0}};
 const GROUND_TINT='{vec2 gu=(vHkW.xz-uGMaskB.xy)*uGMaskB.zw;vec4 gm=texture2D(uGMask,gu);float gin=step(0.0,gu.x)*step(gu.x,1.0)*step(0.0,gu.y)*step(gu.y,1.0);'+
   'float has=step(0.004,gm.r)*gin,cutL=step(gm.r,0.09);float cd=gm.g*6.2831;vec2 vd=normalize(vHkW.xz-cameraPosition.xz+1e-4);float st=dot(vd,vec2(sin(cd),cos(cd)));'+
-  'vec3 meadow=vec3(0.10,0.20,0.04),lawn=mix(vec3(0.17,0.33,0.06),vec3(0.28,0.47,0.10),0.5+0.5*st);vec3 tc=mix(meadow,lawn,cutL);tc=mix(tc,vec3(0.12,0.09,0.05),gm.b);tc=mix(tc,vec3(0.42,0.35,0.16),uGDry);'+
+  'float gn=fract(sin(dot(floor(vHkW.xz*0.06),vec2(12.9898,78.233)))*43758.5453);vec2 gp=vHkW.xz*0.05;float gv=0.5+0.25*sin(gp.x*1.3+sin(gp.y*0.9))+0.25*sin(gp.y*1.1+sin(gp.x*0.7));'+
+  'vec3 meadow=mix(vec3(0.13,0.26,0.06),vec3(0.21,0.30,0.06),gv)*(0.9+0.2*gn),lawn=mix(vec3(0.17,0.33,0.06),vec3(0.28,0.47,0.10),0.5+0.5*st);vec3 tc=mix(meadow,lawn,cutL);tc=mix(tc,vec3(0.12,0.09,0.05),gm.b);tc=mix(tc,vec3(0.42,0.35,0.16),uGDry);'+
   'diffuseColor.rgb=mix(diffuseColor.rgb,tc*1.25,has*0.9);}';
 const PATTERNS_GLSL={
   lawn:'float s=smoothstep(-0.2,0.2,sin(vHkW.x*1.43));f=1.0+(s-0.5)*0.13*fade+0.035*sin(vHkW.x*0.19+sin(vHkW.z*0.13)*1.6)*sin(vHkW.z*0.21);',

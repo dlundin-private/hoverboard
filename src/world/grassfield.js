@@ -49,7 +49,8 @@ float terH(vec2 p){ if(uHasTer<0.5) return 0.0;
 /**
  * Patches a Lambert material so each instance becomes a grass blade.
  */
-function bladeMaterial(uniforms, near) {
+function bladeMaterial(uniforms, kind) {
+  const near = kind === 'n';
   const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
@@ -65,17 +66,23 @@ function bladeMaterial(uniforms, near) {
         vec2 muv=(bp-uMaskB.xy)*uMaskB.zw;
         vec4 m=texture2D(uMask,muv);
         float inside=step(0.0,muv.x)*step(muv.x,1.0)*step(0.0,muv.y)*step(muv.y,1.0);
-        float h=m.r*${MAX_H.toFixed(2)}*inside*(0.6+0.7*gh(cid+3.1));
+        // variation: clumps (about 4 m), tufts (about 1 m) and the odd low patch, so the field is not uniform
+        float clump=vnoise(bp*0.26), tuft=vnoise(bp*0.95+3.7), patchy=vnoise(bp*0.06+11.0);
+        float hv=mix(0.5,1.3,smoothstep(0.15,0.85,clump))*(0.78+0.44*tuft)*mix(0.45,1.0,smoothstep(0.18,0.4,patchy));
+        float seed=step(0.94,gh(cid+21.7));                      // a few tall stalks with seed heads
+        float h=m.r*${MAX_H.toFixed(2)}*inside*(0.6+0.5*gh(cid+3.1))*hv*(1.0+seed*0.45);
         // fade the layer in/out at its radii so the two layers blend
         float fade=smoothstep(uR0-4.0,uR0,dist)*(1.0-smoothstep(uR1-6.0,uR1,dist));
         ${near ? 'fade=1.0-smoothstep(uR1-6.0,uR1,dist);' : ''}
+        ${kind === 'f' ? 'fade=smoothstep(uR0-4.0,uR0,dist)*(1.0-smoothstep(uR1-30.0,uR1,dist));' : ''}
         h*=fade;
         float cutLawn=step(m.r,0.09);              // short, freshly mown lawn
         float yaw=gh(cid+7.7)*6.2831;
+        float clumpLean=vnoise(bp*0.2+5.0)*6.2831;   // tufts lean together
         vec2 across=vec2(cos(yaw),sin(yaw));
         // lean: random direction, plus mown blades lie down along the cut direction
         float cutDir=m.g*6.2831;
-        vec2 lean=vec2(cos(yaw*1.7),sin(yaw*1.7))*(0.2+0.4*gh(cid+9.1));
+        vec2 lean=mix(vec2(cos(yaw*1.7),sin(yaw*1.7)),vec2(cos(clumpLean),sin(clumpLean)),0.6)*(0.15+0.5*gh(cid+9.1)*tuft);
         lean=mix(lean,vec2(sin(cutDir),cos(cutDir))*0.9,cutLawn);
         float t=position.y;
         float wind=(vnoise(bp*0.08+uTime*vec2(0.35,0.2))-0.5)*1.6*(1.0-cutLawn);
@@ -84,7 +91,7 @@ function bladeMaterial(uniforms, near) {
         vGT=t;
       `)
       .replace('#include <begin_vertex>', `
-        float w=uWidth*(0.7+0.6*gh(cid+5.5))*(1.0+cutLawn*0.3);
+        float w=uWidth*(0.5+1.1*gh(cid+5.5))*(1.0+cutLawn*0.3)*(1.0-seed*0.5);
         vec3 transformed=vec3(bp.x,terH(bp),bp.y);
         transformed.xz+=across*position.x*w;
         transformed.xz+=sway*h*t*t;
@@ -93,8 +100,15 @@ function bladeMaterial(uniforms, near) {
         // colour: dark roots, light tips, large patches of hue, mown stripes, burnt by the laser
         float patchN=vnoise(bp*0.035)*0.7+vnoise(bp*0.15)*0.3;
         vec3 root=mix(vec3(0.05,0.12,0.02),vec3(0.08,0.14,0.02),patchN);
-        vec3 tip=mix(vec3(0.22,0.46,0.07),vec3(0.42,0.52,0.10),patchN*patchN);
+        // tips: blue-green, fresh yellow-green and olive fields, darker in dense clumps
+        float hueN=vnoise(bp*0.05+7.0);
+        vec3 tipA=vec3(0.18,0.44,0.14), tipB=vec3(0.40,0.54,0.10), tipC=vec3(0.36,0.42,0.12);
+        vec3 tip=mix(mix(tipA,tipB,smoothstep(0.2,0.6,hueN)),tipC,smoothstep(0.6,0.9,hueN));
+        tip*=0.85+0.3*gh(cid+31.0)-0.12*clump;
+        // dry tips here and there, seed heads golden
+        tip=mix(tip,vec3(0.62,0.58,0.30),smoothstep(0.72,0.95,vnoise(bp*0.12+2.0))*0.6);
         vec3 col=mix(root,tip,smoothstep(0.0,1.0,t));
+        col=mix(col,vec3(0.70,0.60,0.32),seed*smoothstep(0.8,1.0,t));
         // dry climates: straw-coloured grass
         col=mix(col,mix(vec3(0.22,0.18,0.07),vec3(0.72,0.6,0.3),t)*(0.8+0.4*patchN),uDry);
         vec2 vd=normalize(bp-uCam.xz+1e-4);
@@ -111,7 +125,7 @@ function bladeMaterial(uniforms, near) {
       .replace('#include <common>', '#include <common>\nvarying vec3 vGCol; varying float vGT;')
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb*=vGCol*1.35;');
   };
-  mat.customProgramCacheKey = () => 'hk-blades-' + (near ? 'n' : 'm');
+  mat.customProgramCacheKey = () => 'hk-blades-' + kind;
   return mat;
 }
 
@@ -247,20 +261,21 @@ export class GrassField {
   /** Creates the two blade layers. quality 0..2 sets density. */
   build(parent, quality = 2) {
     const q = [
-      { nN: 220, spN: 0.19, rN: 20, nM: 210, spM: 0.55, rM: 58 },
-      { nN: 290, spN: 0.155, rN: 22, nM: 270, spM: 0.46, rM: 62 },
-      { nN: 340, spN: 0.13, rN: 22, nM: 320, spM: 0.4, rM: 64 },
+      { nN: 220, spN: 0.19, rN: 20, nM: 210, spM: 0.55, rM: 58, nF: 170, spF: 1.3, rF: 110 },
+      { nN: 290, spN: 0.155, rN: 22, nM: 270, spM: 0.46, rM: 62, nF: 220, spF: 1.15, rF: 125 },
+      { nN: 340, spN: 0.13, rN: 22, nM: 320, spM: 0.4, rM: 64, nF: 270, spF: 1.05, rF: 140 },
     ][quality];
     for (const m of this.meshes) { m.parent && m.parent.remove(m); m.geometry.dispose(); m.material.dispose(); }
     this.meshes = [];
-    const mk = (near, n, sp, r0, r1, segs, width) => {
+    const mk = (kind, n, sp, r0, r1, segs, width) => {
       const g = bladeGeometry(segs); g.instanceCount = n * n;
       const u = Object.assign({}, this.uniforms, { uN: { value: n }, uSp: { value: sp }, uR0: { value: r0 }, uR1: { value: r1 }, uWidth: { value: width } });
-      const mesh = new THREE.Mesh(g, bladeMaterial(u, near));
+      const mesh = new THREE.Mesh(g, bladeMaterial(u, kind));
       mesh.frustumCulled = false; mesh.receiveShadow = true; parent.add(mesh); this.meshes.push(mesh);
     };
-    mk(true, q.nN, q.spN, 0, q.rN, 4, 0.045);
-    mk(false, q.nM, q.spM, q.rN, q.rM, 2, 0.11);
+    mk('n', q.nN, q.spN, 0, q.rN, 4, 0.045);
+    mk('m', q.nM, q.spM, q.rN, q.rM, 2, 0.11);
+    mk('f', q.nF, q.spF, q.rM, q.rF, 1, 0.26);   // far: one triangle per blade, sparse, to about 140 m
     this.quality = quality;
   }
 
