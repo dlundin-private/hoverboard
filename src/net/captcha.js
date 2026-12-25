@@ -12,9 +12,10 @@ function loadScript() {
   if (loading) return loading;
   loading = new Promise((res, rej) => {
     const s = document.createElement('script');
-    s.src = 'https://js.hcaptcha.com/1/api.js?render=explicit&recaptchacompat=off&hl=sv';
+    // hCaptcha calls onload when its API is ready (the script's own load event comes too early)
+    window.__hkHcaptchaReady = () => res(window.hcaptcha);
+    s.src = 'https://js.hcaptcha.com/1/api.js?render=explicit&recaptchacompat=off&hl=sv&onload=__hkHcaptchaReady';
     s.async = true;
-    s.onload = () => (window.hcaptcha ? res(window.hcaptcha) : rej(new Error('hcaptcha')));
     s.onerror = () => { loading = null; rej(new Error('hcaptcha')); };
     document.head.appendChild(s);
   });
