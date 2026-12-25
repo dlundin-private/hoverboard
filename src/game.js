@@ -1085,7 +1085,7 @@ let muted=store.get('hk-muted')==='1';
 function initAudio(){sfxInit();sfxMute(muted)}
 function audioFrame(on,sp,boosting,grounded,mow,laserOn,laserActive,dt){sfxLoops(on,sp,boosting,grounded,mow,laserOn,laserActive,dt)}
 // grass being cut: short swishes, a little higher and louder the more is cut
-function snip(v){sfx('cut',Math.min(1,v*2.6),1+Math.random()*0.25,45)}
+function snip(v){sfx('cut',Math.min(0.8,v*2.2),0.95+Math.random()*0.15,55)}
 function whoosh(v=0.25){sfx('jump',Math.min(1,v*3))}
 
 // ---------- controls

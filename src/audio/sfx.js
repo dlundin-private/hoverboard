@@ -23,10 +23,24 @@ const last = {};
 /** Creates the sounds (call on the first user gesture) and starts the loops silently. */
 export function sfxInit() {
   if (howls) return;
+  soften();
   howls = {};
   for (const [k, files] of Object.entries(ONE)) howls[k] = files.map((f) => new Howl({ src: [BASE + f + '.m4a'], preload: true }));
   loops = {};
   for (const k of LOOPS) { const h = new Howl({ src: [BASE + k + '.m4a'], loop: true, volume: 0, preload: true }); loops[k] = { h, id: h.play(), vol: 0 }; }
+}
+
+// Easy on the ears: everything goes through a gentle high shelf (-6 dB above about 5 kHz), a low-pass
+// at 11 kHz and a soft compressor that takes the peaks, before the speakers.
+let softened = false;
+function soften() {
+  const ctx = Howler.ctx, out = Howler.masterGain;
+  if (softened || !ctx || !out) return;
+  softened = true;
+  const shelf = ctx.createBiquadFilter(); shelf.type = 'highshelf'; shelf.frequency.value = 5000; shelf.gain.value = -6;
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 11000; lp.Q.value = 0.5;
+  const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -20; comp.knee.value = 12; comp.ratio.value = 3; comp.attack.value = 0.01; comp.release.value = 0.25;
+  out.disconnect(); out.connect(shelf).connect(lp).connect(comp).connect(ctx.destination);
 }
 
 /** Plays a one-shot: vol 0..1, rate = playback speed (pitch); min ms between repeats of the same sound. */
@@ -50,7 +64,7 @@ export function sfxLoops(on, sp, boosting, grounded, mow, laserOn, laserActive, 
   loops.hover_tron.h.rate(0.62 + v * 1.0 + (boosting ? 0.18 : 0), loops.hover_tron.id);   // the light-cycle glide
   ease(loops.hover_low, on ? 0.32 + v * 0.18 + (boosting ? 0.08 : 0) : 0, k);
   loops.hover_low.h.rate(0.85 + v * 0.3, loops.hover_low.id);
-  ease(loops.hover_high, on ? 0.03 + v * v * 0.22 + (boosting ? 0.12 : 0) : 0, k);
+  ease(loops.hover_high, on ? 0.02 + v * v * 0.16 + (boosting ? 0.08 : 0) : 0, k);
   loops.hover_high.h.rate(0.9 + v * 0.5 + (boosting ? 0.1 : 0), loops.hover_high.id);
   ease(loops.wind, on ? Math.min(0.75, v * v * 0.8) * (grounded ? 1 : 1.2) : 0, k);
   loops.wind.h.rate(0.85 + v * 0.35, loops.wind.id);

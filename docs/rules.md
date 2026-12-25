@@ -135,3 +135,4 @@ Segment `k` ends at ring `splits[k]` (the last segment at the last ring) and sta
 - At "KÖR!" the game asks the database for a start ticket (start_run). A run is saved only with an unused ticket of the same player and track; a trigger checks that the claimed time matches the database clock between ticket and save (at most 4 s shorter or 2 s longer, for network delay), that it is no faster than 45 m/s along the track, and that the segment times add up. At most 30 tickets a minute per player. Without a ticket (no connection at the start) the time is kept on the device only.
 - Race time is real time (wall clock), so a low frame rate gives no advantage.
 - SQL: supabase/2026-12-25-run-checks.sql (also appended to schema.sql).
+- All sound goes through a gentle high shelf (-6 dB above about 5 kHz), a low-pass at 11 kHz and a soft compressor (threshold -20 dB, ratio 3) so nothing is harsh on the ears.
