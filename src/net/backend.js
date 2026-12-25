@@ -2,6 +2,7 @@
 // account; the session is kept in the browser. Every call returns plain data or throws.
 import { createClient } from '@supabase/supabase-js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+import { captchaOn, captchaToken } from './captcha.js';
 
 export const enabled = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
 let sb = null;
@@ -15,7 +16,8 @@ export async function connect() {
   if (!enabled) return null;
   sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
   let { data: { session } } = await sb.auth.getSession();
-  if (!session) session = check(await sb.auth.signInAnonymously()).session;
+  // first time in this browser: sign in anonymously, with a captcha token when hCaptcha is set up
+  if (!session) session = check(await sb.auth.signInAnonymously(captchaOn ? { options: { captchaToken: await captchaToken() } } : undefined)).session;
   me = session.user.id;
   return me;
 }

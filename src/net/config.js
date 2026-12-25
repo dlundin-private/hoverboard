@@ -4,3 +4,7 @@
 // Leave them empty to run in local mode (tracks and times stay on the device).
 export const SUPABASE_URL = 'https://rxvrimepoxkaqmqcwobv.supabase.co';
 export const SUPABASE_ANON_KEY = 'sb_publishable_X9nUBDh46RVqRkHVH8eZKQ_5jRGOqSh';
+
+// hCaptcha site key (public, like the key above) for the anonymous sign-in. Empty = no captcha.
+// The matching secret key is entered in Supabase (Authentication > Attack Protection), never here.
+export const HCAPTCHA_SITEKEY = '';
