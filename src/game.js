@@ -14,6 +14,7 @@ import { initMinimap, setMapWorld, showMinimap, drawMinimap, mapLayer } from './
 import { openEditor } from './ui/editor.js';
 import * as Perf from './dev/perf.js';
 import { createPost } from './render/post.js';
+import { buildRoadGraph, makeRouteGen, buildWildGrid } from './world/routes.js';
 import { loadRiderModel } from './board/riderModel.js';
 // three-mesh-bvh (MIT): a bounding volume tree on the houses, so the chase camera can ray-test them every frame
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
@@ -257,6 +258,8 @@ function newBuilder(key,minX,maxX,minZ,maxZ){
   B.rectFree=(x0,x1,z0,z1,m)=>{
     for(let j=cj(z0-m);j<=cj(z1+m);j++)for(let i=ci(x0-m);i<=ci(x1+m);i++)for(const o of B.ogrid[j*onx+i])if(obsOverlap(o,x0,x1,z0,z1,m))return false;
     return true};
+  // something solid you cannot cut through here (houses, walls, boxes): for wilderness routes
+  B.solidAt=(x,z,m=2)=>{for(let j=cj(z-m);j<=cj(z+m);j++)for(let i=ci(x-m);i<=ci(x+m);i++)for(const o of B.ogrid[j*onx+i]||[])if((o.t==='p'||o.t==='b'||(o.t==='o'&&!o.kind))&&obsOverlap(o,x-m,x+m,z-m,z+m,0))return true;return false};
   B.inst=(geom,mat,x,y,z,sx,sy,sz,ry=0)=>{const k=geom.uuid+'|'+mat.uuid;let b=B.batches.get(k);if(!b){b={geom,mat,list:[]};B.batches.set(k,b)}b.list.push([x,y+hAt(x,z),z,sx,sy,sz,ry]);
     if(geom===G.flat&&(mat===M.road||mat===M.walk))B.mapRects.push({x,z,sx,sz,c:mat===M.road?'r':'p'})};
   // house: footprint p, bottom base, wall height wallH; o: {gable, wall, roof, door}
@@ -813,10 +816,25 @@ async function buildWorldFromData(d,key){
   // quick race: rings on the streets
   let route=[],start,pool=[];
   // a route of long straights between free points on the streets (also used for the area's generated tracks)
-  const genRouteFrom=(rr,legs)=>{if(pool.length<8)return null;const pick=a=>a[Math.floor(rr()*a.length)];const s=pick(pool);let cur=s;const used=[s],rt=[];
+  const lineRouteFrom=(rr,legs)=>{if(pool.length<8)return null;const pick=a=>a[Math.floor(rr()*a.length)];const s=pick(pool);let cur=s;const used=[s],rt=[];
     for(let leg=0;leg<legs;leg++){const cand=pool.filter(q=>{const dd=Math.hypot(q.x-cur.x,q.z-cur.z);return dd>70&&dd<260&&used.every(u=>Math.hypot(u.x-q.x,u.z-q.z)>50)});
       if(!cand.length)break;cur=pick(cand);used.push(cur);rt.push({x:cur.x,z:cur.z})}
     return{start:{x:s.x,z:s.z},route:rt}};
+  // GPS-like routes along the street network (world/routes.js); the straight-line picker above is the fallback
+  const roadGraph=buildRoadGraph((Array.isArray(d.roads)?d.roads:[]).filter(q=>validFlat(q.slice(2),4)),(x,z)=>inB(x,z,-15));
+  // wilderness legs where the streets are thin (m of road per m²): built on first use
+  const roadDensity=roadGraph.length/Math.max(1,(maxX-minX-30)*(maxZ-minZ-30)),wildShare=roadDensity<0.006?0.6:roadDensity<0.012?0.3:0;W_DEBUG.roadDensity=roadDensity;
+  let roadGen=null,genReady=false;
+  const prepGen=()=>{if(genReady)return;genReady=true;
+    const tcell=10,tnx=Math.ceil((maxX-minX)/tcell),tc=new Uint16Array(tnx*Math.ceil((maxZ-minZ)/tcell)),tk=(x,z)=>Math.floor((z-minZ)/tcell)*tnx+Math.floor((x-minX)/tcell);
+    for(const t of B.trees){const k=tk(t.x,t.z);if(k>=0&&k<tc.length)tc[k]+=t.s>1.02?2:1}
+    const roadCell=new Set();for(const rw of roadHW)for(let i=1;i+3<rw.length;i+=2){const ax=rw[i],az=rw[i+1],bx=rw[i+2],bz=rw[i+3],L=Math.hypot(bx-ax,bz-az),n=Math.max(1,Math.ceil(L/5));for(let q=0;q<=n;q++)roadCell.add(tk(ax+(bx-ax)*q/n,az+(bz-az)*q/n))}
+    const water=terAreas.filter(a=>a.kind==='water');
+    const wild=buildWildGrid({minX:minX+15,maxX:maxX-15,minZ:minZ+15,maxZ:maxZ-15},{
+      blocked:(x,z)=>(TER&&hAt(x,z)<TER.sea)||water.some(a=>x>a.bb.x0&&x<a.bb.x1&&z>a.bb.z0&&z<a.bb.z1&&pip(a.p,x,z))||B.solidAt(x,z,3),
+      forest:(x,z)=>Math.min(1,(tc[tk(x,z)]||0)/8),road:(x,z)=>roadCell.has(tk(x,z)),height:(x,z)=>hAt(x,z)});
+    roadGen=makeRouteGen(roadGraph,wild,wildShare)};
+  const genRouteFrom=(rr,legs)=>{prepGen();return(roadGen&&roadGen(rr,legs))||lineRouteFrom(rr,legs)};
   if(roadPts.length>=8){
     const cnt=roadPts.length/2,ptAt=i=>({x:roadPts[i*2],z:roadPts[i*2+1]});
     const inside=[];for(let i=0;i<cnt;i++){const q=ptAt(i);if(inB(q.x,q.z,-15)&&B.rectFree(q.x-2,q.x+2,q.z-2,q.z+2,1.5))inside.push(q)}
@@ -1979,6 +1997,7 @@ function updateRingMark(nx){
 initMinimap(store);
 let booted=false;whileBuilding(()=>buildWorld($('seed').value)).then(()=>{placePlayer();renderWorldPick();showBest();refreshTiers();return initNet()}).then(()=>{renderWorldPick();showBest();if(currentKey()!==W.seed)return prepareWorld(currentKey(),true)}).finally(()=>{booted=true});
 let benchLock=false,benchDrive=null;
+const W_DEBUG={};if(import.meta.env.DEV)window.__hkDebug=W_DEBUG;
 if(IS_PHONE)setLodRadius(60);   // phones: full detail and shadows only within 60 m
 // game-side tuning values (see src/dev/tune.js): knock that throws you off (m/s), lowest board uprightness on landing
 const GT={knock:11,landTilt:0.5,cutLoss:1};
