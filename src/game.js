@@ -1167,7 +1167,7 @@ function physics(dt,inp){
   // stiff springs need short steps: split long frames (low frame rate) into substeps
   const n=dt>0.019?2:1;let landed=0,jumped=false,impact=0;
   for(let k=0;k<n;k++){
-    Phys.stepBoard(dt/n,{thr:inp.thr,steer:inp.steer,flip:!P.grounded&&airT&&airT.armed?inp.thr:0,jump:inp.jump&&k===0,boosting,top:curShape.top,bTop:E.bTop,bAcc:E.bAcc,turn:curShape.turn,canCut,kickDv:kickDv/n},P);
+    Phys.stepBoard(dt/n,{thr:inp.thr,steer:inp.steer,flip:!P.grounded&&airT&&airT.armed?inp.thr:0,jump:inp.jump&&k===0,boosting,top:curShape.top,bTop:E.bTop,bAcc:E.bAcc,turn:curShape.turn,canCut,kickDv:kickDv/n,kicking:kickT>=0},P);
     landed=Math.max(landed,P.landed);jumped=jumped||P.jumped;impact=Math.max(impact,P.impact);
     if(P.cuts.length){for(const o of P.cuts)cutObstacle(o);Phys.setPlanarVel(P.vx,P.vz)}
   }

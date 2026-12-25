@@ -112,7 +112,7 @@ export function createRider(mats) {
       // getting going: face the nose, stand on the front leg and run with the back one beside the board;
       // the standing knee gives a little as the foot drives back
       const p = st.kick, dip = Math.sin(Math.min(1, Math.max(0, (p - 0.15) / 0.55)) * Math.PI);
-      crouch = 0.62 + 0.12 * dip; shift = 0; twist = 0;
+      crouch = 0.62 + 0.2 * dip; shift = 0; twist = 0;
     }
     // how much of the running pose is showing: at speed the rider turns back into the sideways stance
     spring(S, 'kw', kicking ? 1 : 0, 7, 1, dt);
@@ -136,9 +136,9 @@ export function createRider(mats) {
     // back bends forward with the crouch; chest counter-rotates against the hips
     // running: a straight back leaning a little into the push, head up and looking straight ahead
     const nk = 1 - kw;
-    spine.rotation.set(mix(0.15 + c * 0.25 + toe * 0.2 - heel * 0.08, 0.26), S.twist * 0.35 * nk, -S.shift * 0.32 * nk);
+    spine.rotation.set(mix(0.15 + c * 0.25 + toe * 0.2 - heel * 0.08, 0.38), S.twist * 0.35 * nk, -S.shift * 0.32 * nk);
     chest.rotation.set(mix(0.08 + c * 0.15 + toe * 0.15, 0.08), S.twist * 0.45 * nk, (-S.lean * 0.15 - S.shift * 0.18) * nk);
-    neck.rotation.set(mix(-0.15 - c * 0.35, -0.42), (0.95 - S.twist * 0.8) * nk, S.lean * 0.15 * nk);  // eyes on the line ahead
+    neck.rotation.set(mix(-0.15 - c * 0.35, -0.55), (0.95 - S.twist * 0.8) * nk, S.lean * 0.15 * nk);  // eyes on the line ahead
     head.rotation.set(0, 0.2, 0);
 
     // feet: the front foot stays planted; the back foot can push
@@ -146,21 +146,25 @@ export function createRider(mats) {
     fL.set(mix(FOOT_X, 0.04), DECK_Y, mix(0.02, -0.06));
     fR.set(-FOOT_X, DECK_Y, 0.02);
     if (kicking) {
-      const p = st.kick, G = st.groundY, OUT = st.hw + 0.04, UPY = DECK_Y + 0.3;
+      const p = st.kick, G = st.groundY, OUT = st.hw + 0.04, UPY = DECK_Y + 0.4;
       if (p < kPrev) kRun = true;                        // phase wrapped: a following stride starts from the air
       kPrev = p;
       const ax = kRun ? 0.05 : -FOOT_X, ay = kRun ? UPY : DECK_Y, az = kRun ? 0.16 : 0.02;
       if (p < 0.2) {                                     // reach forward and down, plant ahead of the hips
         const u = smooth(p / 0.2);
-        fR.set(ax + (0.22 - ax) * u, ay + (G - ay) * u + Math.sin(u * Math.PI) * 0.1, az + (OUT - az) * u);
-      } else if (p < 0.62) {                             // planted: the board runs away from the foot
-        const u = (p - 0.2) / 0.42, e = 1 - Math.pow(1 - u, 1.6);
-        fR.set(0.22 - e * 0.8, G, OUT);
+        fR.set(ax + (0.3 - ax) * u, ay + (G - ay) * u + Math.sin(u * Math.PI) * 0.06, az + (OUT - az) * u);
+      } else if (p < 0.62) {                             // planted, driving hard: the board runs away from the foot, faster and faster
+        const u = (p - 0.2) / 0.42, e = u * u * (3 - 2 * u) * 0.6 + u * 0.4;
+        fR.set(0.3 - e * 0.9, G, OUT);
       } else {                                           // knee up and swing forward, like a running stride
         const u = smooth((p - 0.62) / 0.38);
-        fR.set(-0.58 + u * 0.63, G + (UPY - G) * u + Math.sin(u * Math.PI) * 0.12, OUT + (0.16 - OUT) * u);
+        fR.set(-0.6 + u * 0.68, G + (UPY - G) * u + Math.sin(u * Math.PI) * 0.15, OUT + (0.16 - OUT) * u);
       }
       kFoot.copy(fR);
+      // the standing knee bends as far as it takes for the push foot to really reach the ground
+      const th = hips.rotation.y, jx = hips.position.x - 0.11 * Math.cos(th), jz = hips.position.z + 0.11 * Math.sin(th);
+      const reach = fR.y + 0.06 + Math.sqrt(Math.max(0.04, 0.87 * 0.87 - (fR.x - jx) ** 2 - (fR.z - jz) ** 2));
+      if (reach < hips.position.y) hips.position.y = reach;
     } else {
       kPrev = -1; kRun = false;
       // up to speed: the back foot steps onto the deck as the body turns into the stance
@@ -179,8 +183,8 @@ export function createRider(mats) {
     if (kw > 0.001) {
       // running arms: bent elbows, each arm swings against its leg
       const p = Math.max(0, st.kick), sw = !kicking ? 0 : p < 0.2 ? -0.3 * smooth(p / 0.2) : p < 0.62 ? -0.3 + 1.6 * ((p - 0.2) / 0.42) : 1.3 * (1 - smooth((p - 0.62) / 0.38));
-      armR.sh.rotation.x = mix(armR.sh.rotation.x, 0.2 - sw * 0.75); armR.sh.rotation.z = mix(armR.sh.rotation.z, -0.14);
-      armL.sh.rotation.x = mix(armL.sh.rotation.x, -0.3 + sw * 0.75); armL.sh.rotation.z = mix(armL.sh.rotation.z, 0.14);
+      armR.sh.rotation.x = mix(armR.sh.rotation.x, 0.3 - sw * 1.0); armR.sh.rotation.z = mix(armR.sh.rotation.z, -0.14);
+      armL.sh.rotation.x = mix(armL.sh.rotation.x, -0.4 + sw * 1.0); armL.sh.rotation.z = mix(armL.sh.rotation.z, 0.14);
       armR.el.rotation.x = mix(armR.el.rotation.x, -1.25); armL.el.rotation.x = mix(armL.el.rotation.x, -1.25);
     }
 

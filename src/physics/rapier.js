@@ -250,7 +250,8 @@ export function stepBoard(dt, ctl, out) {
   const kTot = MASS * (2 * Math.PI * TUNE.springHz) ** 2, k = kTot / 4;
   const c = 2 * TUNE.springZeta * Math.sqrt(kTot * MASS) / 4;
   // the board rises from idle height to full hover height as it picks up speed
-  const hsp = Math.min(1, Math.hypot(_v.x, _v.z) / 6), hov = TUNE.hoverIdle + (TUNE.hover - TUNE.hoverIdle) * hsp * hsp * (3 - 2 * hsp);
+  // while the rider pushes off, the board stays low so the push foot reaches the ground
+  const hsp = ctl.kicking ? 0 : Math.min(1, Math.hypot(_v.x, _v.z) / 6), hov = TUNE.hoverIdle + (TUNE.hover - TUNE.hoverIdle) * hsp * hsp * (3 - 2 * hsp);
   const rest = hov + (MASS * GRAVITY) / kTot;
   let hits = 0, gsum = 0; _n.set(0, 0, 0);
   const down = { x: -_up.x, y: -_up.y, z: -_up.z };
