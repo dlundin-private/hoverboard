@@ -2082,7 +2082,7 @@ function frame(t){
   if(import.meta.env.DEV&&window.__hkCam)window.__hkCam(camera,board);
   sky.position.copy(camera.position);
   if(state==='menu'||state==='garage')placeSun(state==='garage'?P.x:0,0,state==='garage'?P.z:0);else placeSun(P.x+Math.sin(P.h)*25,P.gy,P.z+Math.cos(P.h)*25);
-  if(riderModel)riderModel.update({kw:RIDER.kw,phase:kickT});
+  if(riderModel)riderModel.update({kw:RIDER.kw,phase:kickT,groundY:-(P.y-P.gy)+0.02});
   lodTick();
   {const endR=Perf.mark('render');if(POST.on&&!benchLock)POST.render(dt);else renderer.render(scene,camera);endR()}
   Perf.frameEnd(renderer,rawDt);

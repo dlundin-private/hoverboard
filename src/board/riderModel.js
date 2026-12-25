@@ -12,7 +12,10 @@
 // clip of Quaternius' Universal Animation Library (CC0, public/models/rider-anim.json, made by
 // scripts/anim-asset.mjs). Each bone takes the clip's change from the clip's rest pose, applied to the
 // rider's own rest pose (the two bodies are built a little differently). The clip runs in step with the
-// push, and the legs stay on the game's IK so the feet meet the board and the ground.
+// push: its right foot's forward-to-back stroke is stretched over the game's planted push, its recovery
+// over the game's swing. The push leg's hip and knee follow the clip through the swing (heel up behind,
+// knee driving forward) and hand over to the game's IK while the foot is planted, so it really meets the
+// ground; the clip leg is kept beside the board and never through the ground. The standing leg stays on IK.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
@@ -22,7 +25,12 @@ const UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0), FWD =
 const MOCAP_BONES = ['spine_01', 'spine_02', 'spine_03', 'neck_01', 'Head', 'clavicle_l', 'upperarm_l', 'lowerarm_l', 'hand_l',
   'clavicle_r', 'upperarm_r', 'lowerarm_r', 'hand_r', 'foot_r', 'ball_r'];
 // The clip frame where its right foot starts a push (furthest forward), matched to the game's plant at phase 0.2.
-const PLANT_PHASE = 0.2;
+const PLANT_PHASE = 0.2, PUSH_END = 0.62;
+// the push leg: hip and knee from the clip while the foot is in the air
+const LEG_BONES = ['thigh_r', 'calf_r'];
+const smooth = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
+// how much of the swing comes from the clip at push phase p (0 while the foot is planted)
+const swingWeight = (p, firstStride) => p >= PUSH_END ? smooth((p - PUSH_END) / 0.08) : firstStride ? 0 : 1 - smooth((p - 0.1) / 0.1);
 
 export async function loadRiderModel(rider, mats, url = 'models/rider.gltf', animUrl = 'models/rider-anim.json') {
   const [gltf, anim] = await Promise.all([
@@ -38,7 +46,7 @@ export async function loadRiderModel(rider, mats, url = 'models/rider.gltf', ani
   const B = rider.bones, root = rider.root;
   // the rider's own rest rotations, before the retargeting below turns the bones
   const restModel = new Map();
-  for (const n of MOCAP_BONES) { const b = bone(n); if (b) restModel.set(n, b.quaternion.clone()); }
+  for (const n of [...MOCAP_BONES, ...LEG_BONES]) { const b = bone(n); if (b) restModel.set(n, b.quaternion.clone()); }
   root.add(model);
   root.updateWorldMatrix(true, true);
 
@@ -92,8 +100,34 @@ export async function loadRiderModel(rider, mats, url = 'models/rider.gltf', ani
   const mocap = clip ? MOCAP_BONES.filter((n) => bone(n) && clip.bones[n] && anim.rest[n]).map((n) => ({
     b: bone(n), restM: restModel.get(n), restInv: new THREE.Quaternion().fromArray(anim.rest[n]).invert(), seq: clip.bones[n],
   })) : [];
-  const qf0 = new THREE.Quaternion(), qf1 = new THREE.Quaternion(), qt = new THREE.Quaternion();
-  let lastPhase = PLANT_PHASE;
+  const legs = clip ? LEG_BONES.filter((n) => bone(n) && clip.bones[n] && anim.rest[n]).map((n) => ({
+    b: bone(n), restM: restModel.get(n), restInv: new THREE.Quaternion().fromArray(anim.rest[n]).invert(), seq: clip.bones[n], ik: new THREE.Quaternion(),
+  })) : [];
+  const thighR = bone('thigh_r'), ankleR = bone('foot_r'), ballR = bone('ball_r');
+  const qf0 = new THREE.Quaternion(), qf1 = new THREE.Quaternion(), qt = new THREE.Quaternion(), qr = new THREE.Quaternion();
+  const hipP = new THREE.Vector3(), ikA = new THREE.Vector3(), ax = new THREE.Vector3();
+  let lastPhase = PLANT_PHASE, prevPhase = -1, firstStride = true;
+  // the clip frame for push phase p: forward-to-back over the planted push, back-to-forward over the swing
+  const frameAt = (p) => {
+    const n = clip.frames, A = clip.footFwdA, d = ((clip.footFwdB - A) % n + n) % n || n / 2;
+    const q = ((p - PLANT_PHASE) % 1 + 1) % 1, P = PUSH_END - PLANT_PHASE;
+    const f = q < P ? A + (q / P) * d : A + d + ((q - P) / (1 - P)) * (n - d);
+    return ((f % n) + n) % n;
+  };
+  // a clip frame, as the rider's own local rotation for that bone
+  const sample = (m, f0, f1, u) => { qf0.fromArray(m.seq, f0 * 4); qf1.fromArray(m.seq, f1 * 4); qf0.slerp(qf1, u); return qt.copy(m.restM).multiply(qr.copy(m.restInv).multiply(qf0)); };
+  const local = (o, v) => root.worldToLocal(o.getWorldPosition(v));
+  // the push leg from the clip with weight w, rolled about the body's forward axis so the ankle stays as far out
+  // beside the board as the IK put it; returns how far the foot clears the ground (negative: through it)
+  const pushLeg = (w, f0, f1, u, groundY) => {
+    for (const m of legs) m.b.quaternion.copy(m.ik).slerp(sample(m, f0, f1, u), w);
+    thighR.updateWorldMatrix(false, true);
+    local(thighR, hipP); const a = local(ankleR, va);
+    const roll = Math.atan2(a.z - hipP.z, hipP.y - a.y) - Math.atan2(ikA.z - hipP.z, hipP.y - ikA.y);
+    root.getWorldQuaternion(qa); ax.set(1, 0, 0).applyQuaternion(qa);
+    thighR.getWorldQuaternion(qb); setWorldQuat(thighR, qa.setFromAxisAngle(ax, roll).multiply(qb));
+    return Math.min(local(ankleR, va).y - (groundY + 0.09), ballR ? local(ballR, va).y - (groundY + 0.03) : 1);
+  };
 
   return {
     model,
@@ -105,16 +139,25 @@ export async function loadRiderModel(rider, mats, url = 'models/rider.gltf', ani
       for (const m of map) { m.g.getWorldQuaternion(qa); setWorldQuat(m.b, qa.multiply(m.off)); }
       const kw = kick ? kick.kw : 0;
       if (!mocap.length || !(kw > 0.01)) return;
-      if (kick.phase >= 0) lastPhase = kick.phase;
-      // one push is one full clip cycle (right stride and left stride), in step with the plant
-      const fr = (((clip.footFwdA + (lastPhase - PLANT_PHASE) * clip.frames) % clip.frames) + clip.frames) % clip.frames;
-      const f0 = Math.floor(fr), f1 = (f0 + 1) % clip.frames, u = fr - f0, w = Math.min(1, kw);
-      for (const m of mocap) {
-        qf0.fromArray(m.seq, f0 * 4); qf1.fromArray(m.seq, f1 * 4); qf0.slerp(qf1, u);
-        qt.copy(m.restM).multiply(qa.copy(m.restInv).multiply(qf0));
-        m.b.quaternion.slerp(qt, w);
+      const kicking = kick.phase >= 0;
+      if (kicking) {
+        if (prevPhase < 0) firstStride = true; else if (kick.phase < prevPhase) firstStride = false;
+        lastPhase = kick.phase;
       }
+      prevPhase = kicking ? kick.phase : -1;
+      // one push is one full clip cycle (right stride and left stride), in step with the plant
+      const fr = frameAt(lastPhase);
+      const f0 = Math.floor(fr), f1 = (f0 + 1) % clip.frames, u = fr - f0, w = Math.min(1, kw);
+      for (const m of mocap) m.b.quaternion.slerp(sample(m, f0, f1, u), w);
       model.updateMatrixWorld(true);
+      // the push leg's swing from the clip; if that would put the foot through the ground, less of it
+      let wl = kicking && legs.length === 2 && kick.groundY !== undefined ? w * swingWeight(lastPhase, firstStride) : 0;
+      if (wl > 0.01) {
+        for (const m of legs) m.ik.copy(m.b.quaternion);
+        local(ankleR, ikA);
+        for (let i = 0; i < 4 && pushLeg(wl, f0, f1, u, kick.groundY) < 0; i++) wl = i < 2 ? wl * 0.5 : 0;
+        thighR.updateWorldMatrix(false, true);
+      }
     },
   };
 }

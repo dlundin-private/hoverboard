@@ -72,9 +72,9 @@ for (const [key, name] of Object.entries(CLIPS)) {
     const at = (b) => bones[b].slice(f * 4, f * 4 + 4);
     let q = at('pelvis'), p = [0, 0, 0];
     for (const b of pelvisChain) { const o = qrot(q, tr(b)); p = [p[0] + o[0], p[1] + o[1], p[2] + o[2]]; q = qmul(q, at(b)); }
-    // the pelvis' forward in the rig: the character faces +z in its own (Y-up after the root's turn) frame,
-    // which is -y in pelvis-parent space for this Z-up rig; compare both and keep the sign that varies most
-    const fwd = p[1];
+    // the character's forward is -y in pelvis-parent space for this Z-up rig (checked in the game: at this
+    // frame the clip's right hand is back and its right foot forward)
+    const fwd = -p[1];
     if (fwd > best) { best = fwd; bestF = f; }
     if (fwd < worst) { worst = fwd; minF = f; }
   }
