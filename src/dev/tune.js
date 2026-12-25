@@ -35,6 +35,8 @@ export async function openTuning(gameTune) {
   add(f4, gameTune, 'knock', 5, 25, 0.5, 'stöt för vurpa (m/s)');
   add(f4, TUNE, 'softKnock', 0, 1, 0.05, 'mjuka stötar räknas');
   add(f4, gameTune, 'landTilt', 0.2, 0.9, 0.05, 'max lutning vid landning');
+  const f5 = gui.addFolder('Klippning');
+  add(f5, gameTune, 'cutLoss', 0, 3, 0.05, 'fartförlust (x)');
 
   gui.add({ copy: () => {
     const txt = JSON.stringify({ board: TUNE, game: gameTune }, null, 1);

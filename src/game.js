@@ -97,7 +97,8 @@ const EDGES={
   laser:{name:'Laser',desc:'Skär staket och tjocka träd vid lägre fart, men boosten är svag.',tiers:{grass:9,bush:14,hedge:16,fence:18,small:19.5,big:23},bAcc:11,bTop:4},
 };
 let TIER=EDGES.rakblad.tiers;
-const LOSS={bush:0.93,hedge:0.94,fence:0.92,small:0.86,big:0.78};
+// speed kept after cutting through each kind (a hedge is many 1.25 m pieces, so each costs little); scaled by GT.cutLoss
+const LOSS={bush:0.97,hedge:0.985,fence:0.96,small:0.94,big:0.89};
 const SPD_MAX=38;
 
 // ---------- geometries and materials
@@ -1240,7 +1241,7 @@ function physics(dt,inp){
 }
 let lastToast=0;
 function cutObstacle(o){
-  const ref=o.ref,k=LOSS[o.kind];ref.alive=false;
+  const ref=o.ref,k=1-(1-LOSS[o.kind])*GT.cutLoss;ref.alive=false;
   P.vx*=k;P.vz*=k;W.cut[o.kind]++;P.boost=Math.min(1,P.boost+(o.kind==='big'?0.12:0.05));cutFlash=1.6;
   if(cfg.edge==='laser'){burst(P.x,0.5,P.z,22,0xffa040,0.6,0.5);for(let k=0;k<14;k++)spawn(P.x+(Math.random()-0.5)*1.5,0.5,P.z+(Math.random()-0.5)*1.5,(Math.random()-0.5),1+Math.random()*1.5,(Math.random()-0.5),1,0.45+Math.random()*0.35,0.08,-1.5);spawnFlash(P.x+P.vx*0.03,o.kind==='big'||o.kind==='small'?0.45:0.6,P.z+P.vz*0.03,o.kind==='big'?2.4:1.7);tone(2400,0.12,0.12,'sawtooth');tone(900,0.25,0.1,'square')}
   if(o.kind==='fence'){
@@ -1980,7 +1981,7 @@ let booted=false;whileBuilding(()=>buildWorld($('seed').value)).then(()=>{placeP
 let benchLock=false,benchDrive=null;
 if(IS_PHONE)setLodRadius(60);   // phones: full detail and shadows only within 60 m
 // game-side tuning values (see src/dev/tune.js): knock that throws you off (m/s), lowest board uprightness on landing
-const GT={knock:11,landTilt:0.5};
+const GT={knock:11,landTilt:0.5,cutLoss:1};
 if(/[?&]tune=1/.test(location.search))import('./dev/tune.js').then(m=>m.openTuning(GT));
 // level-of-detail centre: where the sun's shadow box is (around the player and a bit ahead), the map centre in the menu
 function lodTick(force){if(!W||!W.lods)return;const menu=state==='menu';lodUpdate(W.lods,menu?0:P.x+Math.sin(P.h)*25,menu?0:P.z+Math.cos(P.h)*25,force)}
