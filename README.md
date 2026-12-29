@@ -1,6 +1,6 @@
 # Hoverklipp
 
-A 3D hoverboard game in the browser, made for the family. The board has razor-sharp edges: the faster you ride, the thicker the things it cuts through — tall grass, bushes, hedges, fences and finally whole trees. Ride a generated neighbourhood, a playground full of ramps, or any real place pulled straight from OpenStreetMap with its terrain.
+A 3D hoverboard game in the browser, made for the family. The board has razor-sharp edges: the faster you ride, the thicker the things it cuts through — tall grass, bushes, hedges, fences and finally whole trees. Turn an endless field of grass into a living landscape by mowing, sowing and unlocking new species, or ride a generated neighbourhood, a playground full of ramps, or any real place pulled straight from OpenStreetMap with its terrain.
 
 Play: **https://hoverklipp.chandler.se** (the game is in Swedish).
 

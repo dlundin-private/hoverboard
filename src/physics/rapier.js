@@ -196,6 +196,15 @@ export function groundAt(x, z) {
 }
 
 /** Removes a cut obstacle from the physics. */
+/** Adds an obstacle to a running world (a sown tree that has grown up). */
+export function insertObstacle(o) {
+  if (!S.grid) return;
+  o._gone = false; o._col = null; const bb = (o._bb = obsBox(o));
+  for (let gj = Math.floor(bb[2] / CELL); gj <= Math.floor(bb[3] / CELL); gj++) for (let gi = Math.floor(bb[0] / CELL); gi <= Math.floor(bb[1] / CELL); gi++) {
+    const k = gi + ',' + gj; let a = S.grid.get(k); if (!a) S.grid.set(k, (a = [])); a.push(o);
+  }
+  if (boxDist(bb, S.actAt.x, S.actAt.z) <= ACT_R) { addObstacle(o, S.W); if (o._col) S.active.add(o); }
+}
 export function removeObstacle(o) {
   o._gone = true;
   if (o._col && S.world) { S.cutMap.delete(o._col.handle); S.world.removeCollider(o._col, true); o._col = null; }

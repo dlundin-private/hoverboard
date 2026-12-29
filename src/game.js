@@ -10,7 +10,9 @@ import { isVolcanicTreeless, SPECIES, climate, treeline, pickSpecies } from './w
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createRider } from './board/rider.js';
 import { GrassField, polySpans, CELL as GCELL, MAX_H as GMAX } from './world/grassfield.js';
-import { initMinimap, setMapWorld, showMinimap, drawMinimap, mapLayer } from './ui/minimap.js';
+import { Eco } from './eco/eco.js';
+import { PLANTS } from './eco/species.js';
+import { initMinimap, setMapWorld, mapPaint, showMinimap, drawMinimap, mapLayer } from './ui/minimap.js';
 import { openEditor } from './ui/editor.js';
 import * as Perf from './dev/perf.js';
 import { createPost } from './render/post.js';
@@ -146,11 +148,13 @@ const M={
 // soft patterns straight in the shader: mown stripes on lawns, faint patches in grass and asphalt, joints in paving.
 // No noise textures, so the surfaces stay clean and sharp but still give something that moves past.
 // The grass mask also tints the ground, so fields and mown strips read from a distance.
-const GROUND_U={uGMask:{value:new THREE.DataTexture(new Uint8Array(4),1,1)},uGMaskB:{value:new THREE.Vector4(0,0,1,1)},uGDry:{value:0}};
+const GROUND_U={uGMask:{value:new THREE.DataTexture(new Uint8Array(4),1,1)},uGMaskB:{value:new THREE.Vector4(0,0,1,1)},uGDry:{value:0},uGSown:{value:[new THREE.Color(0),...PLANTS.map(p=>new THREE.Color(p.ground))]}};
 const GROUND_TINT='{vec2 gu=(vHkW.xz-uGMaskB.xy)*uGMaskB.zw;vec4 gm=texture2D(uGMask,gu);float gin=step(0.0,gu.x)*step(gu.x,1.0)*step(0.0,gu.y)*step(gu.y,1.0);'+
   'float has=step(0.004,gm.r)*gin,cutL=step(gm.r,0.09);float cd=gm.g*6.2831;vec2 vd=normalize(vHkW.xz-cameraPosition.xz+1e-4);float st=dot(vd,vec2(sin(cd),cos(cd)));'+
   'float gn=fract(sin(dot(floor(vHkW.xz*0.06),vec2(12.9898,78.233)))*43758.5453);vec2 gp=vHkW.xz*0.05;float gv=0.5+0.25*sin(gp.x*1.3+sin(gp.y*0.9))+0.25*sin(gp.y*1.1+sin(gp.x*0.7));'+
   'vec3 meadow=mix(vec3(0.13,0.26,0.06),vec3(0.21,0.30,0.06),gv)*(0.9+0.2*gn),lawn=mix(vec3(0.17,0.33,0.06),vec3(0.28,0.47,0.10),0.5+0.5*st);vec3 tc=mix(meadow,lawn,cutL);tc=mix(tc,vec3(0.12,0.09,0.05),gm.b);tc=mix(tc,vec3(0.42,0.35,0.16),uGDry);'+
+  // sown ground takes the colour of what grows there, so meadows show from far away
+  'int gs=int(texelFetch(uGMask,ivec2(clamp(gu,0.0,0.9999)*vec2(textureSize(uGMask,0))),0).a*255.0+0.5);if(gs>0&&gs<='+PLANTS.length+')tc=mix(tc,uGSown[gs],0.08+0.55*smoothstep(15.0,80.0,vHkD));'+
   'diffuseColor.rgb=mix(diffuseColor.rgb,tc*1.25,has*0.9);}';
 const PATTERNS_GLSL={
   lawn:'float s=smoothstep(-0.2,0.2,sin(vHkW.x*1.43));f=1.0+(s-0.5)*0.13*fade+0.035*sin(vHkW.x*0.19+sin(vHkW.z*0.13)*1.6)*sin(vHkW.z*0.21);',
@@ -177,7 +181,7 @@ function patterned(mat,kind,t){
     }
     sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vHkW;varying float vHkD;varying vec3 vHkN;'+(t?'uniform sampler2D tHk;uniform float uHkS;uniform vec3 uHkOv;uniform float uHkA;':''))
       .replace('#include <color_fragment>',frag);
-    if(kind==='grass'||kind==='lawn'){Object.assign(sh.uniforms,GROUND_U);sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nuniform sampler2D uGMask;uniform vec4 uGMaskB;uniform float uGDry;')}
+    if(kind==='grass'||kind==='lawn'){Object.assign(sh.uniforms,GROUND_U);sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nuniform sampler2D uGMask;uniform vec4 uGMaskB;uniform float uGDry;uniform vec3 uGSown['+(PLANTS.length+1)+'];')}
   };
   mat.customProgramCacheKey=()=>'hk-'+kind+(t?'-'+t.name+(tri?'t':'p'):'');mat.needsUpdate=true;
 }
@@ -250,6 +254,7 @@ function mergeGeos(list,color){
 
 // ---------- shared builder for generated and real worlds
 function newBuilder(key,minX,maxX,minZ,maxZ){
+  if(W&&W.eco)W.eco.save();
   if(world){scene.remove(world);world.traverse(o=>{if(o.userData&&o.userData.dispose)o.userData.dispose();if(o.isInstancedMesh){if(o.dispose)o.dispose();if(o.userData.lods)o.userData.lods.forEach(g=>g.dispose());else if(o.geometry._chunk)o.geometry.dispose()}else if(o.isMesh&&o.geometry._own)o.geometry.dispose()})}
   falls.length=0;recentBurn.length=0;if(W&&W.grass)W.grass.dispose();
   world=new THREE.Group();scene.add(world);
@@ -448,6 +453,66 @@ async function buildPlayground(){
   // a mown concrete start pad, so the first pushes are not into tall grass
   B.flat(start.x-9,start.x+9,start.z-12,start.z+12,0.02,M.walk);B.addObs({t:'pad',x0:start.x-9,x1:start.x+9,z0:start.z-12,z1:start.z+12,h:0});
   return finishWorld(B,route,start,{label:'Lekplats'});
+}
+
+// ---------- the grass field: rolling hills with nothing but grass, to bring to life (docs/biodiversity.md)
+async function buildMeadow(){
+  const half=360,pad=170,s=6,n=Math.ceil((half+pad)*2/s)+1,x0=-(half+pad),heights=new Float32Array(n*n);
+  for(let j=0;j<n;j++)for(let i=0;i<n;i++){const x=x0+i*s,z=x0+j*s,d=Math.hypot(x,z);
+    // crest to crest 90-200 m, which suits pumping; flat around the start
+    const h=3.6*Math.sin(x*0.036+1.3*Math.sin(z*0.011))+3.2*Math.sin(z*0.041+1.1*Math.sin(x*0.013+2))+5*Math.sin(x*0.012+z*0.009+1)*Math.sin(z*0.014-x*0.005+0.6)+0.9*Math.sin(x*0.07+z*0.05);
+    heights[j*n+i]=h*Math.min(1,Math.max(0,(d-14)/70))}
+  TER={s,x0,z0:x0,nx:n,nz:n,heights,sea:-1e9,base:0,minX:x0,maxX:x0+(n-1)*s,minZ:x0,maxZ:x0+(n-1)*s};
+  const B=newBuilder('falt',-half,half,-half,half);
+  world.add(terrainMesh([],-half,half,-half,half));
+  B.regions.push({x0:-half,x1:half,z0:-half,z1:half,h0:0.75,h1:1.3});
+  const w=await finishWorld(B,[{x:0,z:120}],{x:0,z:0,h:0},{label:'Gräsfältet'});
+  // a mown spot to start on: room to get going, and the first place to sow
+  const g=w.grass;for(let j=-16;j<=60;j++)for(let i=-14;i<=14;i++){const k=g.idx(i*GCELL,j*GCELL);if(Math.abs(i)<9+3*Math.sin(j*0.2))g.data[k*4]=11}
+  g.tex.clearUpdateRanges();g.tex.needsUpdate=true;
+  w.eco=new Eco({parent:world,b:w,grass:g,hAt,mats:{leaf:M.leaf,trunk:M.trunk,birch:M.birch},phone:IS_PHONE,store,addTree:ecoTree,on:ecoEvent,paint:mapPaint});
+  w.eco.load();
+  try{if(renderer.compileAsync)await renderer.compileAsync(scene,camera)}catch(e){}
+  return w;
+}
+// a sown tree has grown up: from now on it is as solid, and as possible to fell, as any other tree
+function ecoTree(q,def){
+  const w=W,o={t:'c',x:q.x,z:q.z,r:0.45*Math.min(1.1,q.s),h:99,kind:q.s<1.02?'small':'big',ref:{alive:true,eco:q,def,x:q.x,z:q.z,s:q.s,sp:def.sp,ry:q.ry,c:q.col}};
+  o.x0=o.x-o.r;o.x1=o.x+o.r;o.z0=o.z-o.r;o.z1=o.z+o.r;
+  const i0=Math.floor((o.x0-w.ox)/OC),i1=Math.floor((o.x1-w.ox)/OC),j0=Math.floor((o.z0-w.oz)/OC),j1=Math.floor((o.z1-w.oz)/OC);
+  for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++)w.ogrid[j*w.onx+i].push(o);
+  Phys.insertObstacle(o);
+}
+let ecoTold=false;
+function ecoEvent(type,d){
+  if(type==='unlock'){const p=PLANTS[d];toast('Ny art att så: '+p.name,true);sfx('ring_seg',0.8,1);P.boost=1;addFlow(0.3);seedBarV='';}
+  else if(type==='plot'){
+    for(let k=0;k<Math.min(3,d.n);k++)life.butterfly(d.x+(Math.random()-0.5)*3,hAt(d.x,d.z)+0.7,d.z+(Math.random()-0.5)*3,(Math.random()-0.5)*3,(Math.random()-0.5)*3);
+    if(d.n===3&&!ecoTold){ecoTold=true;toast('Tre arter tillsammans: nu sprider de sig själva',true)}else sfx('ring',0.35,1.2)}
+}
+// riding with the seed drill down: seeds fall behind the board, onto mown ground
+let sowMiss=0,sowOk=0;
+function sowing(dt,sp,fx,fz,agl){
+  sowMiss=Math.max(0,sowMiss-dt);sowOk=Math.max(0,sowOk-dt);if(agl>1.4||sp<1.5||mount.R<1)return;
+  const e=W.eco,n=e.sowAt(P.x-fx*0.9,P.z-fz*0.9,fx,fz,sp*dt);
+  if(n<0){sowMiss=0.4;return}if(!n)return;sowOk=0.5;
+  tmpC.set(PLANTS[e.sel].col);for(let q=0;q<Math.min(6,2*n);q++)spawn(P.x-fx*1.1+(Math.random()-0.5),0.35+agl*0.3,P.z-fz*1.1+(Math.random()-0.5),P.vx*0.35+(Math.random()-0.5)*4,1+Math.random()*1.6,P.vz*0.35+(Math.random()-0.5)*4,tmpC.r,tmpC.g,tmpC.b);
+  addFlow(n*0.004);P.boost=Math.min(1,P.boost+0.006*n);
+}
+// the seed picker: always in view on a computer, opened with the seed button on a phone
+let seedBarV='',seedOpen=false;
+function setSow(on){const e=W&&W.eco;if(!e)return;e.sow=on;sfx('ui',0.5,on?1.15:0.9);seedBarV=''}
+function pickSeed(i){const e=W&&W.eco;if(!e||i>=e.open)return;e.setSel(i);seedOpen=false;setSow(true)}
+function seedBar(){
+  const e=W&&W.eco,on=!!e&&state==='free',v=on?[e.sow,e.sel,e.open,seedOpen,isTouch()].join():'off';if(v===seedBarV)return;seedBarV=v;
+  const bar=$('seedBar'),tch=isTouch();bar.classList.toggle('hidden',!on||(tch&&!seedOpen));bar.classList.toggle('panel',tch);
+  $('tSow').classList.toggle('hidden',!on);$('tSeed').classList.toggle('hidden',!on);if(!on)return;
+  const dot=c=>{const d=mkE('i','sdot');d.style.background=c;return d};
+  bar.innerHTML='';
+  const m=mkE('button','pill','Klipp');if(!tch)m.appendChild(mkE('kbd',null,'E'));m.setAttribute('aria-pressed',String(!e.sow));m.onclick=()=>{seedOpen=false;setSow(false)};bar.appendChild(m);
+  PLANTS.forEach((p,i)=>{if(i>e.open)return;const lock=i===e.open,b=mkE('button','pill');b.append(dot(lock?'transparent':p.col),lock?'Nästa art: '+p.need+' poäng':p.name);if(!lock&&!tch&&i<9)b.appendChild(mkE('kbd',null,String(i+1)));
+    b.disabled=lock;b.setAttribute('aria-pressed',String(e.sow&&e.sel===i));b.onclick=()=>pickSeed(i);bar.appendChild(b)});
+  $('tSow').textContent=e.sow?'Klipp':'Så';$('tSeed').replaceChildren(dot(PLANTS[e.sel].col),PLANTS[e.sel].name);
 }
 
 // ---------- generated block
@@ -1126,6 +1191,7 @@ function whoosh(v=0.25){sfx('jump',Math.min(1,v*3))}
 const keys={};let jumpQ=false;
 window.addEventListener('keydown',e=>{if(e.target&&e.target.tagName==='INPUT')return;keys[e.code]=true;
   if((e.code==='KeyV'||e.code==='KeyC')&&!e.repeat&&(state==='race'||state==='free'||state==='countdown'||state==='rec'))toggleView();
+  if(W&&W.eco&&state==='free'&&!e.repeat){if(e.code==='KeyE')setSow(!W.eco.sow);else if(e.code==='KeyQ')pickSeed((W.eco.sel+1)%W.eco.open);else if(/^Digit[1-9]$/.test(e.code))pickSeed(+e.code[5]-1)}
   if(e.code==='KeyF'&&!e.repeat){showFps=!showFps;store.set('hk-fps',showFps?'1':'0')}
   if(state==='rec'&&!e.repeat){if(e.code==='KeyR')recRing();else if(e.code==='KeyG')recSplit();else if(e.code==='KeyZ')recUndo()}
   if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault()});
@@ -1148,6 +1214,7 @@ tB.addEventListener('pointerdown',e=>{touch.boost=true;tB.classList.add('down');
 const bUp=()=>{touch.boost=false;tB.classList.remove('down')};tB.addEventListener('pointerup',bUp);tB.addEventListener('pointercancel',bUp);
 tJ.addEventListener('pointerdown',e=>{touch.press=true;tJ.classList.add('down');try{tJ.setPointerCapture(e.pointerId)}catch(_){}e.preventDefault()});
 const jUp=go=>{if(touch.press&&go)jumpQ=true;touch.press=false;tJ.classList.remove('down')};tJ.addEventListener('pointerup',()=>jUp(true));tJ.addEventListener('pointercancel',()=>jUp(false));
+$('tSow').addEventListener('pointerdown',e=>{setSow(!(W&&W.eco&&W.eco.sow));e.preventDefault()});$('tSeed').addEventListener('pointerdown',e=>{seedOpen=!seedOpen;e.preventDefault()});
 const isTouch=()=>window.matchMedia('(pointer:coarse)').matches||('ontouchstart' in window);
 function readInput(){
   if(benchDrive)return benchDrive();
@@ -1262,7 +1329,7 @@ function physics(dt,inp){
 }
 let lastToast=0;
 function cutObstacle(o){
-  const ref=o.ref,k=1-(1-LOSS[o.kind])*GT.cutLoss;ref.alive=false;
+  const ref=o.ref,k=1-(1-LOSS[o.kind])*GT.cutLoss;ref.alive=false;if(ref.eco)W.eco.remove(ref.eco);
   P.vx*=k;P.vz*=k;W.cut[o.kind]++;P.boost=Math.min(1,P.boost+(o.kind==='big'?0.12:0.05));cutFlash=1.6;
   if(cfg.edge==='laser'){burst(P.x,0.5,P.z,22,0xffa040,0.6,0.5);for(let k=0;k<14;k++)spawn(P.x+(Math.random()-0.5)*1.5,0.5,P.z+(Math.random()-0.5)*1.5,(Math.random()-0.5),1+Math.random()*1.5,(Math.random()-0.5),1,0.45+Math.random()*0.35,0.08,-1.5);spawnFlash(P.x+P.vx*0.03,o.kind==='big'||o.kind==='small'?0.45:0.6,P.z+P.vz*0.03,o.kind==='big'?2.4:1.7);sfx('laser_cut',0.55,1+Math.random()*0.25,60);0}
   if(o.kind==='fence'){
@@ -1278,7 +1345,7 @@ function cutObstacle(o){
     Phys.spawnDebris(world,M.hedge,ref.x,ref.y+ref.r*0.6,ref.z,4,[0.4*ref.r,0.35*ref.r,0.4*ref.r],P.vx,P.vz);
     burst(ref.x,ref.r*0.6,ref.z,40,0x4a8a3a,ref.r,0.45);sfx('bush',0.85,1.05,60);shake=Math.min(0.6,shake+0.1);
   }else{
-    setTree(ref.i);W.spMesh[ref.sp].tr.instanceMatrix.needsUpdate=true;W.spMesh[ref.sp].cr.instanceMatrix.needsUpdate=true;Phys.removeObstacle(o);
+    if(!ref.eco){setTree(ref.i);W.spMesh[ref.sp].tr.instanceMatrix.needsUpdate=true;W.spMesh[ref.sp].cr.instanceMatrix.needsUpdate=true}Phys.removeObstacle(o);
     burst(ref.x,0.5,ref.z,34,0xc59a63,0.5,0.35);burst(ref.x,1.4,ref.z,14,0x6b4a2f,0.4,0.3);
     sfx('snap',0.9,o.kind==='big'?0.8:1);sfx('wood_hit',0.9,o.kind==='big'?0.75:1);if(o.kind==='big')sfx('tree_fall',0.8);shake=Math.min(0.9,shake+(o.kind==='big'?0.5:0.3));
     spawnFall(ref);
@@ -1384,7 +1451,7 @@ function checkCuts(dt){
 function spawnFall(t){
   const gy=hAt(t.x,t.z);
   const g=new THREE.Group();g.position.set(t.x,gy+0.32,t.z);
-  const spc=SPECIES[t.sp||0],ts=spc.ts(t.s);
+  const spc=t.def||SPECIES[t.sp||0],ts=spc.ts(t.s);
   const tr=new THREE.Mesh(spc.trunk,spc.birch?M.birch:M.trunk);tr.scale.set(ts[0],Math.max(0,ts[1]-0.32),ts[2]);g.add(tr);
   const cm=M.leaf.clone();cm.color.setHex(t.c);const cr=new THREE.Mesh(spc.crown,cm);
   cr.scale.set(...spc.cs(t.s));cr.position.y=spc.cy*t.s-0.32;cr.rotation.y=t.ry;g.add(cr);
@@ -1412,20 +1479,24 @@ function mow(dt){
   const sp=Math.hypot(P.vx,P.vz),active=sp>=TIER.grass;
   const fx=Math.sin(P.h),fz=Math.cos(P.h),HW=curShape.hw,HL=curShape.hl+0.04,R0=Math.hypot(HW,HL);
   let touched=0,cut=0;
-  const agl=P.y-P.gy;
+  const agl=P.y-P.gy,eco=W.eco;
+  if(eco&&eco.sow){touchedGrass=false;sowing(dt,sp,fx,fz,agl);return false}
+  // on the grass field the board mows a wider strip, so it can be found again when sowing; it gives and costs as much as a normal one
+  const wide=eco?1.7:HW,wk=HW/wide;
   if(agl<1.4){
     // riding, the edges reach down into any grass, also low fell grass and on climbs (where the board measures higher
     // over the ground); in a real jump only what reaches up to the board is cut
     const riding=P.grounded||(!P.trickAir&&agl<1);
-    const laser=cfg.edge==='laser',res=W.grass.cut(P.x,P.z,fx,fz,HW,HL,riding?0.12:Math.max(0.12,agl-0.1),0.07,active,laser,18);
-    touched=res.touched;cut=res.cut;
+    const laser=cfg.edge==='laser',res=W.grass.cut(P.x,P.z,fx,fz,wide,HL,riding?0.12:Math.max(0.12,agl-0.1),0.07,active,laser,18);
+    touched=res.touched*wk;cut=res.cut*wk;if(eco&&res.cut)eco.dirty=true;
+    if(eco&&sp>=TIER.bush)eco.cutBushes(P.x,P.z,0.8,q=>{burst(q.x,0.5,q.z,30,0x4a8a3a,0.8,0.45);sfx('bush',0.7,1.05,60);W.cut.bush++});
     // clippings thrown out to the side and back, like a mower's discharge chute
     for(let k=0;k<res.pts.length;k+=4){const x=res.pts[k],z=res.pts[k+1],side=res.pts[k+2],h=Math.min(0.7,res.pts[k+3]);
       for(let q=0;q<5;q++){const v=1.5+Math.random()*5;
         if(laser&&q<2)spawn(x,0.15+Math.random()*h,z,fz*side*v*0.4+P.vx*0.2,0.8+Math.random()*1.5,-fx*side*v*0.4+P.vz*0.2,1,0.45+Math.random()*0.35,0.08,-1.2);
         else spawn(x,0.1+Math.random()*h,z,fz*side*v+P.vx*0.4+(Math.random()-0.5)*2,1.2+Math.random()*3.5,-fx*side*v+P.vz*0.4+(Math.random()-0.5)*2,0.3+Math.random()*0.2,0.55+Math.random()*0.2,0.12+Math.random()*0.08)}}
     // with flow, life comes up where you have been: flowers in the strip, seeds in the air, a butterfly
-    if(cut&&flow>0.25&&!(W.snowAt&&W.snowAt(P.x,P.z))){
+    if(cut&&flow>0.25&&!eco&&!(W.snowAt&&W.snowAt(P.x,P.z))){
       const lush=W.grass.uniforms.uDry.value<0.5;
       for(let k=0;k<res.pts.length;k+=4){const x=res.pts[k]+(Math.random()-0.5)*0.5,z=res.pts[k+1]+(Math.random()-0.5)*0.5,y=hAt(x,z);
         if(lush&&Math.random()<0.06+flow*0.16)for(let q=0;q<2+Math.random()*3;q++){const u=x+(Math.random()-0.5)*0.7,v=z+(Math.random()-0.5)*0.7;life.flower(u,hAt(u,v),v)}
@@ -1449,7 +1520,7 @@ function mow(dt){
   touchedGrass=touched>0;
   // riding on snow throws powder
   if(W.snowAt&&sp>5&&agl<1&&W.snowAt(P.x,P.z))for(let q=0;q<Math.min(6,sp*0.25);q++){const side=Math.random()<0.5?1:-1;spawn(P.x-fx*HL+fz*side*HW,0.15,P.z-fz*HL-fx*side*HW,fz*side*(1+Math.random()*3)-P.vx*0.15,1+Math.random()*2.5,-fx*side*(1+Math.random()*3)-P.vz*0.15,0.92,0.95,1,6)}
-  if(cut){W.cutArea+=cut*GCELL*GCELL;addFlow(cut*0.0009);P.boost=Math.min(1,P.boost+0.0025*cut);const k=Math.max(0.93,1-0.0008*cut);P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz);snip(Math.min(0.35,0.06+cut*0.012));cutFlash=Math.max(cutFlash,1);mowLevel=Math.min(1,mowLevel+cut*0.02)}
+  if(cut){W.cutArea+=cut/wk*GCELL*GCELL;addFlow(cut*0.0009);P.boost=Math.min(1,P.boost+0.0025*cut);const k=Math.max(0.93,1-0.0008*cut);P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz);snip(Math.min(0.35,0.06+cut*0.012));cutFlash=Math.max(cutFlash,1);mowLevel=Math.min(1,mowLevel+cut*0.02)}
   // too slow to cut: tall grass drags, in proportion to how much of the board is in it (gentle enough to reach cutting speed)
   else if(touched&&!active&&W.grass.heightAt(P.x,P.z)>0.35){const frac=Math.min(1,touched*GCELL*GCELL/(4*HW*HL)),k=Math.exp(-dt*0.7*frac);P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz)}
   return active;
@@ -1468,22 +1539,30 @@ const ok=v=>typeof v==='number'&&isFinite(v)&&v>0;
 // and shared runs count from TIMES_SINCE (net/config.js). Old ones are left where they are, unused.
 const BEST_KEY='hk-best2:',RUNS_KEY='hk-runs2';
 function bestFor(seed){try{return JSON.parse(store.get(BEST_KEY+seed)||'null')}catch(e){return null}}
-let selWorld=store.get('hk-world')||'gen';
+let selWorld=store.get('hk-world')||'falt';
 const genKey=()=>(($('seed').value||'').trim().toLowerCase()||'mitt kvarter');
-function currentKey(){if(selWorld==='lek')return 'lekplats';if(selWorld!=='gen'&&allWorlds().some(w=>'osm:'+w.id===selWorld))return selWorld;return genKey()}
-function worldName(key){if(key==='lekplats')return 'Lekplats';if(key&&key.startsWith('osm:')){const w=allWorlds().find(x=>'osm:'+x.id===key);return w?w.name:'Riktig plats'}return(($('seed').value||'').trim()||'Mitt kvarter')}
+function currentKey(){if(selWorld==='falt')return 'falt';if(selWorld==='lek')return 'lekplats';if(selWorld!=='gen'&&allWorlds().some(w=>'osm:'+w.id===selWorld))return selWorld;return genKey()}
+function worldName(key){if(key==='falt')return 'Gräsfältet';if(key==='lekplats')return 'Lekplats';if(key&&key.startsWith('osm:')){const w=allWorlds().find(x=>'osm:'+x.id===key);return w?w.name:'Riktig plats'}return(($('seed').value||'').trim()||'Mitt kvarter')}
 function renderSeasonPick(){const box=$('seasonPick');box.innerHTML='';box.appendChild(mkE('span','help','Säsong: '));
   for(const[k,n]of[['auto','Efter datum'],['summer','Sommar'],['winter','Vinter']]){const b=mkE('button','pill',n);b.setAttribute('aria-pressed',String(season===k));
     b.onclick=async()=>{season=k;store.set('hk-season',k);renderSeasonPick();if(W&&W.osm){const key=W.seed;W.seed='';await prepareWorld(key)}};box.appendChild(b)}}
 function renderWorldPick(){renderSeasonPick();
   const box=$('worldPick');if(!box)return;box.innerHTML='';
-  const ws=allWorlds();if(selWorld!=='gen'&&selWorld!=='lek'&&!ws.some(w=>'osm:'+w.id===selWorld)&&Net.loaded)selWorld='gen';
+  const ws=allWorlds();if(selWorld!=='gen'&&selWorld!=='lek'&&selWorld!=='falt'&&!ws.some(w=>'osm:'+w.id===selWorld)&&Net.loaded)selWorld='gen';
   const add=(key,label)=>{const b=mkE('button','pill',label);b.setAttribute('aria-pressed',String(selWorld===key));b.onclick=()=>{selWorld=key;store.set('hk-world',key);renderWorldPick();showBest();if(state==='menu')prepareWorld(currentKey(),true)};box.appendChild(b)};
-  add('gen','Genererat kvarter');add('lek','Lekplats');for(const w of ws.slice(0,12))add('osm:'+w.id,w.name);
+  const eco=selWorld==='falt';add('falt','Gräsfältet');add('gen','Genererat kvarter');add('lek','Lekplats');for(const w of ws.slice(0,12))add('osm:'+w.id,w.name);
   const imp=mkE('button','pill','+ Riktig plats');imp.onclick=openImport;box.appendChild(imp);
   $('seedWrap').classList.toggle('hidden',selWorld!=='gen');
   const w=ws.find(x=>'osm:'+x.id===selWorld),st=w&&w.stats||{};
-  $('worldInfo').textContent=selWorld==='lek'?'Gräs och ramper, små som stora, på 900 × 900 m. Ringarna går ett varv över ramperna.':w?('Riktig plats från OpenStreetMap: '+(st.bld||0)+' hus, '+(st.roads||0)+' vägar och stigar, '+((st.hedge||0)+(st.fence||0))+' häckar och staket, '+(st.trees||0)+' träd.'+(w.local?' Finns bara på den här enheten.':'')):'';
+  // the grass field is for free riding: no races, no tracks
+  $('bRace').classList.toggle('hidden',eco);$('bTracks').parentElement.classList.toggle('hidden',eco);$('seasonPick').classList.toggle('hidden',eco);$('bFree').classList.toggle('primary',eco);$('ecoInfo').classList.toggle('hidden',!eco);if(eco)renderEcoInfo();
+  $('worldInfo').textContent=eco?'Bara gräs, så långt du ser. Klipp en remsa, byt till frön och kör tillbaka över den. Ju fler arter som växer tillsammans, desto mer liv, och desto fler arter låser du upp.':selWorld==='lek'?'Gräs och ramper, små som stora, på 900 × 900 m. Ringarna går ett varv över ramperna.':w?('Riktig plats från OpenStreetMap: '+(st.bld||0)+' hus, '+(st.roads||0)+' vägar och stigar, '+((st.hedge||0)+(st.fence||0))+' häckar och staket, '+(st.trees||0)+' träd.'+(w.local?' Finns bara på den här enheten.':'')):'';
+}
+let ecoArm=false;
+function renderEcoInfo(){
+  const e=W&&W.eco,s=e?e.stats():null,box=$('ecoInfo');box.innerHTML='';if(!s||!s.plants)return;
+  box.appendChild(mkE('p','help','Ditt fält: '+s.species+' av '+PLANTS.length+' arter, '+s.plants+' växter, '+s.points+' poäng. Livet sprider sig själv på '+s.plots+' av '+s.total+' rutor.'));
+  const b=mkE('button','pill',ecoArm?'Tryck igen: allt blir gräs':'Börja om från gräs');b.onclick=async()=>{if(!ecoArm){ecoArm=true;renderEcoInfo();return}ecoArm=false;W.eco.dirty=false;Eco.forget(store);W.eco.dirty=false;await whileBuilding(buildMeadow);placePlayer();renderEcoInfo()};box.appendChild(b);
 }
 function showBest(){const s=currentKey();const b=bestFor(s);$('best').textContent=b?('Bästa snabbtävling här: '+fmt(b.time)):''}
 const TIERWORD={grass:'högt gräs',bush:'buskar',hedge:'häckar',fence:'staket',small:'små träd',big:'stora träd'};
@@ -1871,14 +1950,15 @@ function refreshRings(){
 }
 let preparing=null;
 async function prepareWorld(key,keep){
-  if(W&&W.seed===key){if(!keep)resetWorld();showAttr();return true}
+  if(W&&W.seed===key){if(W.eco)resetCounters();else if(!keep)resetWorld();showAttr();return true}
   if(key.startsWith('osm:')){
     if(preparing===key)return false;preparing=key;
     const known=worldCache.has(key.slice(4));if(!known)toast('Laddar kartan…');
     const d=await loadWorldData(key.slice(4));preparing=null;
     if(!d){toast('Kartan kunde inte laddas',true);return false}
     try{await whileBuilding(()=>buildWorldFromData(d,key))}catch(e){toast('Kartan kunde inte byggas',true);return false}
-  }else await whileBuilding(()=>key==='lekplats'?buildPlayground():buildWorld(key));
+  }else await whileBuilding(()=>key==='falt'?buildMeadow():key==='lekplats'?buildPlayground():buildWorld(key));
+  if(key==='falt'&&state==='menu')renderEcoInfo();
   placePlayer();showAttr();loadArea();return true;
 }
 function showAttr(){$('attr').classList.toggle('hidden',!(W&&W.osm))}
@@ -1895,12 +1975,12 @@ async function startGame(m,track){
   showOnly(null);hud.classList.remove('hidden');status.classList.remove('hidden');
   touchUI.classList.toggle('hidden',!isTouch());
   $('hTime').classList.toggle('hidden',m!=='race');$('hCp').classList.toggle('hidden',m!=='race');
-  if(m==='race'){state='countdown';cdT=3.0}else{state='free';toast('Fri åkning. Klipp och fäll fritt!')}
+  if(m==='race'){state='countdown';cdT=3.0}else{state='free';toast(W.eco?(W.eco.all.length?'Välkommen tillbaka till fältet':'Klipp gräset, byt sedan till frön'):'Fri åkning. Klipp och fäll fritt!',!!W.eco)}
   refreshRings();
 }
 function showMenu(){
   if(swUpdate){swUpdate(true);return}   // a newer version is ready: switch now, between rides
-  clearRec();state='menu';showOnly(menu);
+  clearRec();state='menu';showOnly(menu);if(W&&W.eco){W.eco.save();ecoArm=false;renderEcoInfo()}
   hud.classList.add('hidden');status.classList.add('hidden');touchUI.classList.add('hidden');
   big.style.opacity=0;showBest();refreshRings();
 }
@@ -2017,7 +2097,7 @@ function updateRingMark(nx){
 
 // ---------- main loop
 initMinimap(store);
-let booted=false;whileBuilding(()=>buildWorld($('seed').value)).then(()=>{placePlayer();renderWorldPick();showBest();refreshTiers();return initNet()}).then(()=>{renderWorldPick();showBest();if(currentKey()!==W.seed)return prepareWorld(currentKey(),true)}).finally(()=>{booted=true});
+let booted=false;whileBuilding(()=>selWorld==='falt'?buildMeadow():buildWorld($('seed').value)).then(()=>{placePlayer();renderWorldPick();showBest();refreshTiers();return initNet()}).then(()=>{renderWorldPick();showBest();if(currentKey()!==W.seed)return prepareWorld(currentKey(),true)}).finally(()=>{booted=true});
 let benchLock=false,benchDrive=null;
 const W_DEBUG={};if(import.meta.env.DEV)window.__hkDebug=W_DEBUG;
 if(IS_PHONE)setLodRadius(60);   // phones: full detail and shadows only within 60 m
@@ -2155,14 +2235,15 @@ function frame(t){
     setText($('speed'),'<b>'+Math.round(sp*3.6)+'</b> km/h');
     setText($('hTime'),'<b>'+fmt(state==='countdown'?0:raceT)+'</b>');
     const m=Math.round(W.cutArea);
-    setText($('hMow'),mode==='free'?('Klippt <b>'+m+' m²</b> ('+Math.floor(100*W.cutArea/Math.max(1,W.totalArea))+' %)'):('Klippt <b>'+m+' m²</b>'));
-    setText($('hFell'),'Träd <b>'+(W.cut.small+W.cut.big)+'</b>');
+    if(W.eco){const e=W.eco,nx=PLANTS[e.open];setText($('hMow'),'Mångfald <b>'+e.points+'</b>'+(nx?' / '+nx.need:''));setText($('hFell'),'Arter <b>'+e.open+'/'+PLANTS.length+'</b>')}
+    else setText($('hMow'),mode==='free'?('Klippt <b>'+m+' m²</b> ('+Math.floor(100*W.cutArea/Math.max(1,W.totalArea))+' %)'):('Klippt <b>'+m+' m²</b>'));
+    if(!W.eco)setText($('hFell'),'Träd <b>'+(W.cut.small+W.cut.big)+'</b>');
     let tier=null;for(const[k,v]of TIERLIST){if(sp>=v){tier=[k,TIERDO[k]];break}}
     if(tier&&tier[0]==='grass'&&!P.grounded)tier=null;
     const cls=tier?(tier[0]==='big'?'chip hot':'chip on'):(touchedGrass&&playing?'chip slow':'chip');
     if(status.className!==cls)status.className=cls;
-    setText(stText,tier?tier[1]:(touchedGrass&&playing?'För sakta, gräset bromsar':(!P.grounded?'I luften':'Klipper från '+Math.round(TIER.grass*3.6)+' km/h')));
-    drawMinimap(P,W.route,state==='race'||state==='countdown'?cpIdx:-1);
+    setText(stText,W.eco&&W.eco.sow?(sowMiss>0?'Klipp här först':sowOk>0?'Sår '+PLANTS[W.eco.sel].name.toLowerCase():'Kör över klippt mark för att så'):tier?tier[1]:(touchedGrass&&playing?'För sakta, gräset bromsar':(!P.grounded?'I luften':'Klipper från '+Math.round(TIER.grass*3.6)+' km/h')));
+    drawMinimap(P,W.eco?null:W.route,state==='race'||state==='countdown'?cpIdx:-1);
     $('boostBar').style.transform='scaleX('+P.boost.toFixed(3)+')';$('boostBar').style.opacity=boostEmpty?0.35:1;   // dim: empty, filling up
     const fill=$('spdFill');fill.style.transform='scaleX('+Math.min(1,sp/SPD_MAX).toFixed(3)+')';fill.style.background=tier?TIERCOL[tier[0]]:'var(--muted)';
   }
@@ -2176,6 +2257,8 @@ function frame(t){
 
   musicFrame((playing||state==='done')&&!muted&&music,sp,flow,!!P.grounded);
   {const s=Math.max(sp,0.1);if(sp>1)W.grass.wake(P.x,P.z,P.vx/s,P.vz/s,(playing||state==='done')&&P.y-P.gy<1.5?clamp((sp-3)/18,0,1)*0.9:0);else W.grass.wake(P.x,P.z,fx,fz,0)}
+  if(W.eco){const e=W.eco;e.update(dt,P,state==='free'&&P.y-P.gy<1.3?Math.min(1,sp/8):0);if(playing){flyT-=dt;const pl=e.plotAt(P.x,P.z);if(flyT<=0&&pl>=0&&e.kinds[pl]>2){flyT=2.5/e.kinds[pl]+Math.random();const a=P.h+(Math.random()-0.5)*2,d=6+Math.random()*12,x=P.x+Math.sin(a)*d,z=P.z+Math.cos(a)*d;life.butterfly(x,hAt(x,z)+0.6,z,(Math.random()-0.5)*3,(Math.random()-0.5)*3)}}}
+  seedBar();
   life.update(t/1000,renderer.domElement.height);
   if(W.grass)W.grass.update(camera.position,t/1000,SUN_DIR);
   if(import.meta.env.DEV&&window.__hkCam)window.__hkCam(camera,board);
@@ -2189,7 +2272,8 @@ function frame(t){
 requestAnimationFrame(frame);
 // ?perf=1 shows the measurement overlay (works in the published game too, e.g. on a phone)
 if(/[?&]perf=1/.test(location.search)){Perf.enableGpu(renderer);Perf.showOverlay(()=>({träd:W&&W.trees?W.trees.length:0,kroppar:Phys.colliderCount(),skugga:shadowLvl,gräs:grassQ,pr:prNow}))}
-document.addEventListener('visibilitychange',()=>{sfxPause(document.hidden)});
+document.addEventListener('visibilitychange',()=>{sfxPause(document.hidden);if(document.hidden&&W&&W.eco)W.eco.save()});
+window.addEventListener('pagehide',()=>{if(W&&W.eco)W.eco.save()});
 // debugging in development mode
 if(import.meta.env.DEV)window.__hk={P,mount,get parts(){return parts},get W(){return W},get state(){return state},keys,Phys,get shape(){return curShape},cfg,renderer,sun,scene,camera,RIDER,Backend,sfxState,get Net(){return Net},get riderModel(){return riderModel},get flow(){return flow},set flow(v){flow=v},life,musicState,board,startBail,get bail(){return bail},get POST(){return POST},unlockBench(){benchLock=false}};
 // dev only: benchmark. Builds a saved place from tests/fixtures/<name>.json with fixed settings, renders

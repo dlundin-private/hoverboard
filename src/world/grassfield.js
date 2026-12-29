@@ -4,7 +4,7 @@
 //   R  grass height (0 = no grass, 255 = MAX_H metres)
 //   G  direction the cell was cut in (0..255 = 0..2π), drives the lawn stripes
 //   B  burnt by the laser (0 / 255)
-//   A  unused
+//   A  what is sown there (species index + 1, see src/eco), 0 = nothing
 // Blades are not stored anywhere. Two instanced layers of blades are generated in
 // the vertex shader on a grid that follows the camera (a dense near layer and a
 // sparser mid layer); each blade reads its height from the mask. Mowing only

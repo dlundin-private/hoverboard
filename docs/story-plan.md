@@ -15,6 +15,7 @@ Daniel decides, by riding. Checklist:
 - [ ] 60 fps on Daniel's phone (`?perf=1`).
 
 ## What it is (proposal, to decide together)
+- **Theme (decided 2026-12-29): biodiversity.** The land is a monoculture of grass and riding brings variety back. First playable version: `biodiversity.md`.
 - **Purpose:** the grass is the core, so let it be the story: a silent, overgrown or withered land where riding with flow brings life back. Flow already leaves flowers, seeds and butterflies; in the story game that change is permanent and is the progress.
 - **Structure:** a journey through 4-6 regions, 2-3 hours, told through the world rather than text. Each region has one new thing to do with the board, one larger place to wake, and an open way on.
 - **Goal you can see:** a landmark on the horizon from the first minute.

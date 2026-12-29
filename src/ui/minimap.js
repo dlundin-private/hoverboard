@@ -76,6 +76,9 @@ export function setMapWorld(W) {
   }
 }
 
+/** Paints a spot on the map (sown plants). */
+export function mapPaint(x, z, r, col) { if (!layer) return; const c = layer.getContext('2d'); c.fillStyle = col; c.beginPath(); c.arc((x - ox) * S, (z - oz) * S, r * S, 0, Math.PI * 2); c.fill(); }
+
 /** The drawn map of the current world, for the track editor: layer canvas, origin and pixels per metre. */
 export function mapLayer() { return layer ? { layer, ox, oz, S } : null; }
 

@@ -8,7 +8,7 @@ A hobby project for the family. No ads, nothing to buy, no pay-to-win.
 
 The original prototype is `docs/prototyp/hoverklipp.html`: a single ~1,700-line HTML file with three.js r128 from a CDN, built as a claude.ai artifact. Keep it untouched as a reference for rules and look. Its arcade physics is no longer the reference for the feel (see below).
 
-`docs/plan.md` describes the roadmap and open decisions. `docs/rules.md` has the game rules, the important constants and the data formats.
+`docs/plan.md` describes the roadmap and open decisions. `docs/rules.md` has the game rules, the important constants and the data formats. `docs/biodiversity.md` describes the theme (decided 2026-12-29): a grass monoculture the player turns into a living landscape.
 
 ## Fixed decisions
 
@@ -36,6 +36,7 @@ The original prototype is `docs/prototyp/hoverklipp.html`: a single ~1,700-line 
 - `src/board/rider.js` the rider skeleton and animation.
 - `src/world/places.js` place search, OSM fetch (Overpass, with mirrors and retries) and elevation; `src/world/gardens.js` fills in plots, hedges, fences, bushes and trees OSM lacks; `src/world/buildings.js` houses with roofs, windows and doors.
 - `src/ui/minimap.js` the minimap; `src/ui/editor.js` the track editor (map mode and GPS mode).
+- `src/eco/` the biodiversity mode (world key `falt`): `species.js` plants and models, `eco.js` sowing, growth, spreading, points, saving.
 - `src/world/trees.js` tree species (broadleaf, spruce, pine, birch, palm, cactus), climate zones (desert, dry, tropic, temperate, north, arctic) and the tree line; `src/world/textures.js` generated surface textures.
 - In dev mode `window.__hkTour(placeName)` fetches a real place without saving or sharing it, and `window.__hkView('over'|'ground'|'trees')` frames it for inspection.
 - `src/net/backend.js` Supabase calls; the network layer in `src/game.js` ("shared courses and leaderboards") turns rows into tracks in local metres and computes leaderboards from runs.

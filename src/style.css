@@ -108,6 +108,17 @@ input{display:block;width:100%;margin-top:6px;font:inherit;font-size:17px;paddin
 .tbtn.down{background:rgba(255,106,26,.75)}
 #tBoost{width:86px;height:86px;right:22px;bottom:calc(env(safe-area-inset-bottom,0px) + 34px)}
 #tJump{width:70px;height:70px;right:118px;bottom:calc(env(safe-area-inset-bottom,0px) + 22px)}
+#tSow{width:66px;height:66px;right:32px;bottom:calc(env(safe-area-inset-bottom,0px) + 136px)}
+#tSeed{width:66px;height:66px;right:112px;bottom:calc(env(safe-area-inset-bottom,0px) + 108px);font-size:11px;align-content:center;gap:3px;overflow:hidden}
+.sdot{display:inline-block;width:12px;height:12px;border-radius:50%;border:1px solid var(--line);flex:none}
+/* mow or sow, and which seed: a row at the bottom on computers, a panel opened with the seed button on phones */
+#seedBar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 14px);display:flex;flex-wrap:wrap;justify-content:center;gap:6px;width:max-content;max-width:min(1000px,calc(100% - 120px));z-index:3}
+#seedBar .pill{display:inline-flex;align-items:center;gap:6px;background:var(--hud);font-size:14px;padding:6px 11px;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+#seedBar .pill[aria-pressed="true"]{background:var(--accent)}
+#seedBar .pill:disabled{color:var(--muted);cursor:default}
+#seedBar kbd{font:inherit;font-size:11px;opacity:.6}
+#seedBar.panel{bottom:auto;top:calc(env(safe-area-inset-top,0px) + 196px);max-width:calc(100% - 24px)}
+#seedBar.panel .pill{padding:10px 13px}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 12px}
 .seg button{text-align:left;padding:10px 12px;border-radius:12px;background:var(--btn);border:2px solid transparent}
 .seg button[aria-pressed="true"]{border-color:var(--accent)}
