@@ -100,6 +100,7 @@ export function createRider(mats) {
     const jolt = (st.vy - lastVy) / Math.max(dt, 1e-3); lastVy = st.vy;
     let crouch = 0.25 + 0.3 * Math.min(1, st.sp / 30) + toe * 0.25 + heel * 0.35;
     if (st.air) crouch = 0.5;
+    if (st.press) crouch = Math.max(crouch, 0.82);   // pressing down
     if (!st.air && jolt > 8) S.crouchV = (S.crouchV || 0) + Math.min(3, jolt * 0.02);
     if (st.landed > 1) S.crouchV = (S.crouchV || 0) + Math.min(4, st.landed * 0.45);
     const kicking = st.kick >= 0;

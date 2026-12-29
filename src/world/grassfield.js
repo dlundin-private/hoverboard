@@ -36,6 +36,7 @@ uniform sampler2D uMask; uniform vec4 uMaskB;      // minX, minZ, 1/width_m, 1/d
 uniform sampler2D uTer; uniform vec4 uTerB; uniform vec2 uTerN; uniform float uHasTer;
 uniform vec3 uCam; uniform float uTime; uniform float uN; uniform float uSp;
 uniform float uR0; uniform float uR1; uniform float uWidth; uniform vec3 uSun; uniform float uDry;
+uniform vec4 uWake; uniform float uWakeA; uniform vec4 uGust;   // wake: board x,z and direction, strength; gust: x,z, radius, strength
 varying vec3 vGCol; varying float vGT;
 float gh(vec2 p){ vec3 q=fract(vec3(p.xyx)*0.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 float vnoise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);
@@ -88,6 +89,12 @@ function bladeMaterial(uniforms, kind) {
         float t=position.y;
         float wind=(vnoise(bp*0.08+uTime*vec2(0.35,0.2))-0.5)*1.6*(1.0-cutLawn);
         vec2 sway=vec2(wind,wind*0.6)*0.35+lean;
+        // the board's wake: a bow wave that opens like a V behind it and settles again
+        { vec2 wr=bp-uWake.xy, side=vec2(uWake.w,-uWake.z); float back=-dot(wr,uWake.zw), wc=dot(wr,side), bk=max(back,0.0);
+          float q=(abs(wc)-0.7-bk*0.2)/(0.6+bk*0.05);
+          sway+=(side*sign(wc)-uWake.zw*0.35)*exp(-q*q-bk*0.11)*smoothstep(-1.5,0.5,back)*uWakeA*(1.0-cutLawn);
+          // a ring that runs out through the grass from a soft landing
+          vec2 gr2=bp-uGust.xy; float gl=length(gr2)+0.01, gq=(gl-uGust.z)/1.6; sway+=gr2/gl*exp(-gq*gq)*uGust.w*(1.0-cutLawn); }
         vec3 objectNormal=normalize(vec3(across.y*0.3,1.0,-across.x*0.3));
         vGT=t;
       `)
@@ -124,7 +131,9 @@ function bladeMaterial(uniforms, kind) {
       `);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGCol; varying float vGT;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb*=vGCol*1.35;');
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb*=vGCol*(gl_FrontFacing?1.35:1.0);')
+      // the back of a blade gets the same upward light as its front (a flipped normal would make it black), only a little darker
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal=normalize(vNormal);');
   };
   mat.customProgramCacheKey = () => 'hk-blades-' + kind;
   return mat;
@@ -162,7 +171,9 @@ export class GrassField {
       uTer: { value: terTex }, uTerB: { value: new THREE.Vector4(ter ? ter.x0 : 0, ter ? ter.z0 : 0, ter ? ter.s : 1, 0) },
       uTerN: { value: new THREE.Vector2(ter ? ter.nx : 1, ter ? ter.nz : 1) }, uHasTer: { value: ter ? 1 : 0 },
       uCam: { value: new THREE.Vector3() }, uTime: { value: 0 }, uSun: { value: new THREE.Vector3(0, 1, 0) }, uDry: { value: 0 },
+      uWake: { value: new THREE.Vector4(0, 0, 0, 1) }, uWakeA: { value: 0 }, uGust: { value: new THREE.Vector4(0, 0, 0, 0) },
     };
+    this.gustT = 9; this.gustA = 0; this.lastT = 0;
     this.meshes = [];
   }
 
@@ -280,7 +291,14 @@ export class GrassField {
     this.quality = quality;
   }
 
+  /** The board's wake this frame: position, travel direction (unit) and strength 0..1. */
+  wake(x, z, dx, dz, a) { this.uniforms.uWake.value.set(x, z, dx, dz); this.uniforms.uWakeA.value = a; }
+  /** Starts a ring of bending grass at (x,z). */
+  gust(x, z, a) { this.uniforms.uGust.value.set(x, z, 0, a); this.gustT = 0; this.gustA = a; }
+
   update(cam, time, sunDir) {
+    this.gustT += Math.min(0.1, Math.max(0, time - this.lastT)); this.lastT = time;
+    const g = this.uniforms.uGust.value; g.z = 1 + this.gustT * 13; g.w = this.gustA * Math.max(0, 1 - this.gustT / 1.6);
     this.uniforms.uCam.value.copy(cam); this.uniforms.uTime.value = time; this.uniforms.uSun.value.copy(sunDir);
     this.flush();
   }

@@ -1,7 +1,7 @@
 // Shared tracks, runs and names in Supabase. Players sign in anonymously, so nobody needs an
 // account; the session is kept in the browser. Every call returns plain data or throws.
 import { createClient } from '@supabase/supabase-js';
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, TIMES_SINCE } from './config.js';
 import { captchaOn, captchaToken } from './captcha.js';
 
 export const enabled = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
@@ -38,7 +38,7 @@ export async function tracksForWorld(key) {
 export async function runsFor(ids) {
   if (!ids.length) return [];
   return check(await sb.from('runs').select('track_id,user_id,edge,shape,total,segs,created_at')
-    .in('track_id', ids).order('created_at', { ascending: false }).limit(5000));
+    .in('track_id', ids).gte('created_at', TIMES_SINCE).order('created_at', { ascending: false }).limit(5000));
 }
 
 export async function names(ids) {

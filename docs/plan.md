@@ -9,6 +9,8 @@
 - **Rider:** sideways stance with an IK skeleton, kick, weight shift, carve lean and hand-in-grass.
 
 ## Next
+- **Mechanics first** (2026-12-29): pumping, soft landings, camera, living grass and music are in; tune them by riding until they feel right (checklist in `docs/story-plan.md`).
+- **Story game** after that: a spin-off with a purpose and a world without a fixed size, planned in `docs/story-plan.md`.
 - **Split `src/game.js`** into modules (`world/`, `board/`, `fx/`, `audio/`, `input/`, `ui/`, `net/`). Natural boundaries are the `// ----------` sections.
 - **Mobile:** measure on real phones; the biggest costs are the grass (up to ~250 000 clumps in 32 m chunks) and the shadow pass. Consider merging static geometry per chunk and pooling particles.
 - **Better Swedish elevation:** Lantmäteriet's elevation model needs a login, so it needs our own server or a preprocessing step. Decide together with the backend.

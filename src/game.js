@@ -16,6 +16,8 @@ import * as Perf from './dev/perf.js';
 import { createPost } from './render/post.js';
 import { sfxInit, sfx, sfxLoops, sfxMute, sfxPause, sfxState } from './audio/sfx.js';
 import { buildRoadGraph, makeRouteGen, buildWildGrid } from './world/routes.js';
+import { Life } from './world/life.js';
+import { musicFrame, musicState } from './audio/music.js';
 import { loadRiderModel } from './board/riderModel.js';
 // three-mesh-bvh (MIT): a bounding volume tree on the houses, so the chase camera can ray-test them every frame
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
@@ -1083,7 +1085,7 @@ function updateParticles(dt){
 
 // ---------- sound
 // Recorded CC0 sounds (Kenney, Freesound) played with Howler.js: see audio/sfx.js and public/sfx/CREDITS.txt.
-let muted=store.get('hk-muted')==='1';
+let muted=store.get('hk-muted')==='1',music=store.get('hk-music')!=='0';
 function initAudio(){sfxInit();sfxMute(muted)}
 function audioFrame(on,sp,boosting,grounded,mow,laserOn,laserActive,dt){sfxLoops(on,sp,boosting,grounded,mow,laserOn,laserActive,dt)}
 // grass being cut: short swishes, a little higher and louder the more is cut
@@ -1092,14 +1094,15 @@ function whoosh(v=0.25){sfx('jump',Math.min(1,v*3))}
 
 // ---------- controls
 const keys={};let jumpQ=false;
-window.addEventListener('keydown',e=>{if(e.target&&e.target.tagName==='INPUT')return;keys[e.code]=true;if(e.code==='Space'&&!e.repeat)jumpQ=true;
+window.addEventListener('keydown',e=>{if(e.target&&e.target.tagName==='INPUT')return;keys[e.code]=true;
   if((e.code==='KeyV'||e.code==='KeyC')&&!e.repeat&&(state==='race'||state==='free'||state==='countdown'||state==='rec'))toggleView();
   if(e.code==='KeyF'&&!e.repeat){showFps=!showFps;store.set('hk-fps',showFps?'1':'0')}
   if(state==='rec'&&!e.repeat){if(e.code==='KeyR')recRing();else if(e.code==='KeyG')recSplit();else if(e.code==='KeyZ')recUndo()}
   if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault()});
-window.addEventListener('keyup',e=>{keys[e.code]=false});
+// Space (or the jump button): hold to press down, let go to jump; a quick tap is a plain jump
+window.addEventListener('keyup',e=>{if(e.code==='Space'&&keys.Space)jumpQ=true;keys[e.code]=false});
 window.addEventListener('blur',()=>{for(const k in keys)keys[k]=false});
-const touch={id:null,ox:0,oy:0,x:0,y:0,boost:false};
+const touch={id:null,ox:0,oy:0,x:0,y:0,boost:false,press:false};
 const zone=$('stickZone'),sBase=$('stickBase'),sKnob=$('stickKnob');
 zone.addEventListener('pointerdown',e=>{touch.id=e.pointerId;const r=zone.getBoundingClientRect();touch.ox=e.clientX;touch.oy=e.clientY;touch.x=touch.y=0;
   try{zone.setPointerCapture(e.pointerId)}catch(_){}
@@ -1113,7 +1116,8 @@ zone.addEventListener('pointerup',endStick);zone.addEventListener('pointercancel
 const tB=$('tBoost'),tJ=$('tJump');
 tB.addEventListener('pointerdown',e=>{touch.boost=true;tB.classList.add('down');try{tB.setPointerCapture(e.pointerId)}catch(_){}e.preventDefault()});
 const bUp=()=>{touch.boost=false;tB.classList.remove('down')};tB.addEventListener('pointerup',bUp);tB.addEventListener('pointercancel',bUp);
-tJ.addEventListener('pointerdown',e=>{jumpQ=true;tJ.classList.add('down');setTimeout(()=>tJ.classList.remove('down'),150);e.preventDefault()});
+tJ.addEventListener('pointerdown',e=>{touch.press=true;tJ.classList.add('down');try{tJ.setPointerCapture(e.pointerId)}catch(_){}e.preventDefault()});
+const jUp=go=>{if(touch.press&&go)jumpQ=true;touch.press=false;tJ.classList.remove('down')};tJ.addEventListener('pointerup',()=>jUp(true));tJ.addEventListener('pointercancel',()=>jUp(false));
 const isTouch=()=>window.matchMedia('(pointer:coarse)').matches||('ontouchstart' in window);
 function readInput(){
   if(benchDrive)return benchDrive();
@@ -1122,13 +1126,20 @@ function readInput(){
   if(keys.KeyA||keys.ArrowLeft)steer-=1;if(keys.KeyD||keys.ArrowRight)steer+=1;
   if(touch.id!==null){const dz=v=>Math.abs(v)<0.12?0:v;thr+=-dz(touch.y)*1.15;steer+=dz(touch.x)}
   const j=jumpQ;jumpQ=false;
-  return{thr:clamp(thr,-1,1),steer:clamp(steer,-1,1),boost:!!(keys.ShiftLeft||keys.ShiftRight||touch.boost),jump:j};
+  return{thr:clamp(thr,-1,1),steer:clamp(steer,-1,1),boost:!!(keys.ShiftLeft||keys.ShiftRight||touch.boost),jump:j,press:!!(keys.Space||touch.press)};
 }
-const NOINPUT={thr:0,steer:0,boost:false,jump:false};
+const NOINPUT={thr:0,steer:0,boost:false,jump:false,press:false};
 
 // ---------- the player
 const P={x:0,z:0,y:HOVER,vx:0,vz:0,vy:0,h:0,boost:1,grounded:true,steerS:0,accS:0,gy:0,q:new THREE.Quaternion(),landed:0,jumped:false,impact:0};
-let shake=0,camH=0;
+let shake=0,camH=0,camSp=0,camAir=0,camSlope=0,camPress=0;
+const calmMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
+// Flow, 0..1: grows with pumping, soft landings, tricks, rings and mowing at speed, fades slowly, and is
+// lost in hard landings, knocks and bails. It drives the music, the life in the wake and a little of the camera;
+// it never changes the physics.
+let flow=0,pressT=0,pumpHints=+(store.get('hk-pump-hints')||0),pumpHintT=0,flyT=0;
+const addFlow=v=>{flow=clamp(flow+v,0,1)};
+const life=new Life(scene,IS_PHONE);
 function placePlayer(){
   const s=W.start,t=W.route[0];
   Object.assign(P,{x:s.x,z:s.z,y:HOVER,vx:0,vz:0,vy:0,h:(typeof s.h==='number'?s.h:Math.atan2(t.x-s.x,t.z-s.z)),boost:1,grounded:true,steerS:0,accS:0});
@@ -1136,6 +1147,7 @@ function placePlayer(){
   Phys.placeBoard(P.x,P.z,P.h,curShape,P.gy);safePos={x:P.x,z:P.z,h:P.h};stuckT=0;
   camH=P.h;camera.position.set(P.x-Math.sin(P.h)*7,P.y+3,P.z-Math.cos(P.h)*7);
   trails.forEach(t=>t.hist.length=0);
+  flow=0;pressT=0;camSp=camAir=camSlope=camPress=0;life.clear();
 }
 function bump(v){if(v<2)return;shake=Math.min(0.6,shake+v*0.03);sfx('land',Math.min(1,v*0.09),0.9+Math.random()*0.2,80)}
 function physics(dt,inp){
@@ -1165,13 +1177,27 @@ function physics(dt,inp){
     if(lying&&stuckT>0.6){stuckT=0;startBail('tipped')}
     else if(stuckT>1.2&&safePos){stuckT=0;kickT=-1;Phys.placeBoard(safePos.x,safePos.z,safePos.h,curShape,hAt(safePos.x,safePos.z));toast('Tillbaka på banan')}}
   // stiff springs need short steps: split long frames (low frame rate) into substeps
-  const n=dt>0.019?2:1;let landed=0,jumped=false,impact=0;
+  if(inp.press)pressT+=dt;const charge=Math.min(1,Math.max(0,pressT-0.12)/0.5);if(!inp.press)pressT=0;
+  const n=dt>0.019?2:1;let landed=0,landN=0,jumped=false,impact=0;
   for(let k=0;k<n;k++){
-    Phys.stepBoard(dt/n,{thr:inp.thr,steer:inp.steer,flip:!P.grounded&&airT&&airT.armed?inp.thr:0,jump:inp.jump&&k===0,boosting,top:curShape.top,bTop:E.bTop,bAcc:E.bAcc,turn:curShape.turn,canCut,kickDv:kickDv/n,kicking:kickT>=0},P);
-    landed=Math.max(landed,P.landed);jumped=jumped||P.jumped;impact=Math.max(impact,P.impact);
+    Phys.stepBoard(dt/n,{thr:inp.thr,steer:inp.steer,flip:!P.grounded&&airT&&airT.armed?inp.thr:0,jump:inp.jump&&k===0,charge,press:!!inp.press,boosting,top:curShape.top,bTop:E.bTop,bAcc:E.bAcc,turn:curShape.turn,canCut,kickDv:kickDv/n,kicking:kickT>=0},P);
+    if(P.landed>landed)landN=P.landN;landed=Math.max(landed,P.landed);jumped=jumped||P.jumped;impact=Math.max(impact,P.impact);
     if(P.cuts.length){for(const o of P.cuts)cutObstacle(o);Phys.setPlanarVel(P.vx,P.vz)}
   }
-  P.landed=landed;P.jumped=jumped;P.impact=impact;
+  P.landed=landed;P.jumped=jumped;P.impact=impact;P.press=!!inp.press;
+  addFlow((spNow<5?-0.3:-0.045)*dt+Math.max(0,P.pump||0)*dt*0.1);
+  if(impact>3)addFlow(-impact*0.04);
+  // Landing: how well the fall ran along the slope (1 = straight along it, 0 = flat into it).
+  // Real air time and a good match give speed back; a hard slap breaks the flow.
+  let soft=0;
+  if(landed>2.5&&airT&&airT.t>0.35){
+    soft=clamp(1-landN/landed,0,1);const s0=Math.hypot(P.vx,P.vz);
+    if(soft>0.4&&s0>4){const dv=s0<42?soft*Math.min(3.5,landed*0.35):0,k=(s0+dv)/s0;P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz);
+      addFlow(0.12+0.18*soft);W.grass.gust(P.x,P.z,0.5+0.6*soft);sfx('jump',0.35,0.75);if(soft>0.6)toast('Mjuk landning!')}
+    else if(landed>8)addFlow(-0.25);
+  }
+  // teach pumping on the first real downhill (a few times at most)
+  if(pumpHints<3&&state==='free'&&P.grounded&&!inp.press&&spNow>6&&P.vy<-0.9){pumpHintT+=dt;if(pumpHintT>0.8){pumpHintT=-60;pumpHints++;store.set('hk-pump-hints',String(pumpHints));toast(isTouch()?'Håll in Hopp i nedförsbacken, släpp på krönet':'Håll in mellanslag i nedförsbacken, släpp på krönet',true)}}
   // Map edge: past it, a spring pushes the board back in and damps its outward speed (no hard wall)
   {const over=(v,lo,hi)=>v<lo?v-lo:v>hi?v-hi:0,ox=over(P.x,W.minX,W.maxX),oz=over(P.z,W.minZ,W.maxZ);
     if(ox||oz){let vx=P.vx,vz=P.vz;const k=dt*6;
@@ -1191,7 +1217,7 @@ function physics(dt,inp){
   let acc=0;if(inp.thr>0)acc=17*inp.thr;else if(inp.thr<0)acc=28*inp.thr;if(boosting)acc+=E.bAcc;
   P.steerS+=(inp.steer-P.steerS)*Math.min(1,8*dt);P.accS+=(acc-P.accS)*Math.min(1,5*dt);
   if(P.jumped)whoosh(0.22);
-  if(P.landed>1.5)bump(P.landed*0.6);
+  if(P.landed>1.5)bump(P.landed*0.6*(1-0.8*soft));
   if(P.impact>2)bump(P.impact);
 }
 let lastToast=0;
@@ -1248,7 +1274,7 @@ function startBail(why=''){
   Phys.spawnRagdoll(parts,joints,vel,spin);
   scene.attach(RIDER.root);RIDER.root.position.set(0,0,0);RIDER.root.quaternion.identity();
   bail={t:0,links,pos:new THREE.Vector3(parts[0].p.x,parts[0].p.y,parts[0].p.z),lastHit:0};
-  airT=null;kickT=-1;P.boost=Math.max(0,P.boost-0.3);
+  airT=null;kickT=-1;flow=0;P.boost=Math.max(0,P.boost-0.3);
   shake=Math.min(0.9,shake+0.6);sfx('crash',0.9);sfx('body_fall',0.85);toast('Krasch!',true);
 }
 function updateBail(dt){
@@ -1293,6 +1319,7 @@ function landTrick(a){
   const pts=spins*180+Math.abs(flips)*500+Math.round(a.t*30);
   W.trickPts=(W.trickPts||0)+pts;P.boost=Math.min(1,P.boost+0.12*spins+0.3*Math.abs(flips));
   const nm=names.join(' ');toast(nm.charAt(0).toUpperCase()+nm.slice(1)+'! +'+pts);
+  addFlow(0.15+0.1*Math.min(3,spins+2*Math.abs(flips)));
   sfx('ring_seg',0.7,1.1);
 }
 // Can the board cut this obstacle right now? (called by the physics on contact)
@@ -1354,6 +1381,14 @@ function mow(dt){
       for(let q=0;q<5;q++){const v=1.5+Math.random()*5;
         if(laser&&q<2)spawn(x,0.15+Math.random()*h,z,fz*side*v*0.4+P.vx*0.2,0.8+Math.random()*1.5,-fx*side*v*0.4+P.vz*0.2,1,0.45+Math.random()*0.35,0.08,-1.2);
         else spawn(x,0.1+Math.random()*h,z,fz*side*v+P.vx*0.4+(Math.random()-0.5)*2,1.2+Math.random()*3.5,-fx*side*v+P.vz*0.4+(Math.random()-0.5)*2,0.3+Math.random()*0.2,0.55+Math.random()*0.2,0.12+Math.random()*0.08)}}
+    // with flow, life comes up where you have been: flowers in the strip, seeds in the air, a butterfly
+    if(cut&&flow>0.25&&!(W.snowAt&&W.snowAt(P.x,P.z))){
+      const lush=W.grass.uniforms.uDry.value<0.5;
+      for(let k=0;k<res.pts.length;k+=4){const x=res.pts[k]+(Math.random()-0.5)*0.5,z=res.pts[k+1]+(Math.random()-0.5)*0.5,y=hAt(x,z);
+        if(lush&&Math.random()<0.06+flow*0.16)for(let q=0;q<2+Math.random()*3;q++){const u=x+(Math.random()-0.5)*0.7,v=z+(Math.random()-0.5)*0.7;life.flower(u,hAt(u,v),v)}
+        if(Math.random()<flow*0.3)life.mote(x,y+0.4,z,P.vx*0.3+(Math.random()-0.5)*3,0.8+Math.random()*1.4,P.vz*0.3+(Math.random()-0.5)*3)}
+      flyT-=dt;if(lush&&flow>0.45&&flyT<=0&&res.pts.length){flyT=0.9+Math.random()*1.6;const a=P.h+(Math.random()-0.5)*1.6;life.butterfly(res.pts[0],hAt(res.pts[0],res.pts[1])+0.5,res.pts[1],Math.sin(a)*sp*0.35,Math.cos(a)*sp*0.35)}
+    }
     const near=[];nearObs(P.x,P.z,R0,o=>{if(o.t==='bed')near.push(o)});
     for(const b of near){
       if(P.x<b.x0-R0||P.x>b.x1+R0||P.z<b.z0-R0||P.z>b.z1+R0)continue;
@@ -1371,7 +1406,7 @@ function mow(dt){
   touchedGrass=touched>0;
   // riding on snow throws powder
   if(W.snowAt&&sp>5&&agl<1&&W.snowAt(P.x,P.z))for(let q=0;q<Math.min(6,sp*0.25);q++){const side=Math.random()<0.5?1:-1;spawn(P.x-fx*HL+fz*side*HW,0.15,P.z-fz*HL-fx*side*HW,fz*side*(1+Math.random()*3)-P.vx*0.15,1+Math.random()*2.5,-fx*side*(1+Math.random()*3)-P.vz*0.15,0.92,0.95,1,6)}
-  if(cut){W.cutArea+=cut*GCELL*GCELL;P.boost=Math.min(1,P.boost+0.0025*cut);const k=Math.max(0.93,1-0.0008*cut);P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz);snip(Math.min(0.35,0.06+cut*0.012));cutFlash=Math.max(cutFlash,1);mowLevel=Math.min(1,mowLevel+cut*0.02)}
+  if(cut){W.cutArea+=cut*GCELL*GCELL;addFlow(cut*0.0009);P.boost=Math.min(1,P.boost+0.0025*cut);const k=Math.max(0.93,1-0.0008*cut);P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz);snip(Math.min(0.35,0.06+cut*0.012));cutFlash=Math.max(cutFlash,1);mowLevel=Math.min(1,mowLevel+cut*0.02)}
   // too slow to cut: tall grass drags, in proportion to how much of the board is in it (gentle enough to reach cutting speed)
   else if(touched&&!active){const frac=Math.min(1,touched*GCELL*GCELL/(4*HW*HL)),k=Math.exp(-dt*0.7*frac);P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz)}
   return active;
@@ -1386,7 +1421,10 @@ let toastT=0;function toast(msg,long){const el=$('toast');el.textContent=msg;el.
 const setText=(el,html)=>{if(el._v!==html){el._v=html;el.innerHTML=html}};
 const mkE=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
 const ok=v=>typeof v==='number'&&isFinite(v)&&v>0;
-function bestFor(seed){try{return JSON.parse(store.get('hk-best:'+seed)||'null')}catch(e){return null}}
+// Times from before the pumping physics (2026-12-29) do not compare, so local times got new keys then
+// and shared runs count from TIMES_SINCE (net/config.js). Old ones are left where they are, unused.
+const BEST_KEY='hk-best2:',RUNS_KEY='hk-runs2';
+function bestFor(seed){try{return JSON.parse(store.get(BEST_KEY+seed)||'null')}catch(e){return null}}
 let selWorld=store.get('hk-world')||'gen';
 const genKey=()=>(($('seed').value||'').trim().toLowerCase()||'mitt kvarter');
 function currentKey(){if(selWorld==='lek')return 'lekplats';if(selWorld!=='gen'&&allWorlds().some(w=>'osm:'+w.id===selWorld))return selWorld;return genKey()}
@@ -1485,7 +1523,7 @@ function addRun(runs,plays,r,since){
   if((Date.parse(r.created_at)||Date.now())>since)plays[r.track_id]=(plays[r.track_id]||0)+1}
 function loadLocal(){
   try{const a=JSON.parse(store.get('hk-tracks')||'[]');Net.allLocal=(Array.isArray(a)?a:[]).map(d=>cleanTrack(d.id,d)).filter(Boolean)}catch(e){Net.allLocal=[]}
-  try{Net.runs=JSON.parse(store.get('hk-runs')||'{}')||{}}catch(e){Net.runs={}}
+  try{Net.runs=JSON.parse(store.get(RUNS_KEY)||'{}')||{}}catch(e){Net.runs={}}
   localArea();
 }
 function localArea(){Net.tracks=(Net.allLocal||[]).filter(t=>t.world===W.seed)}
@@ -1553,7 +1591,7 @@ function lboard(tr,filter,seg){
   return rows.sort((a,b)=>a.t-b.t);
 }
 function saveRun(tid,edge,entry){
-  const me=Net.runs.local||(Net.runs.local={t:{}});me.t=me.t||{};(me.t[tid]=me.t[tid]||{})[edge]=entry;store.set('hk-runs',JSON.stringify(Net.runs));netChanged();
+  const me=Net.runs.local||(Net.runs.local={t:{}});me.t=me.t||{};(me.t[tid]=me.t[tid]||{})[edge]=entry;store.set(RUNS_KEY,JSON.stringify(Net.runs));netChanged();
 }
 // shared mode: every finished run is stored (leaderboards and play counts come from these)
 function recordRun(tid,edge,total,segs){
@@ -1852,7 +1890,7 @@ function renderGarage(){
   }
 }
 function passRing(k){
-  ringTimes[k]=raceT;
+  ringTimes[k]=raceT;addFlow(0.06);
   if(!curTrack)return;
   const ends=segEnds(curTrack),si=ends.indexOf(k);if(si<0)return;
   const t0=si===0?0:ringTimes[ends[si-1]],st=raceT-t0;raceSegs[si]=st;
@@ -1881,7 +1919,7 @@ function finish(){
     curTrack.segNames.forEach((nm,i)=>{const a=raceSegs[i],b=prev&&prev.segs?prev.segs[i]:null,r=lboard(curTrack,edge,i).filter(x=>x.uid!==Net.me)[0];
       rows.push([nm,fmt(a)+(r&&ok(a)&&a<r.t?', rekord':ok(b)&&ok(a)&&a<b?', personbästa':'')])});
   }else{
-    const b=bestFor(W.seed),isBest=!b||t<b.time;if(isBest)store.set('hk-best:'+W.seed,JSON.stringify({time:t,mowed}));
+    const b=bestFor(W.seed),isBest=!b||t<b.time;if(isBest)store.set(BEST_KEY+W.seed,JSON.stringify({time:t,mowed}));
     title=isBest?'Nytt rekord!':'I mål!';rows.push(['Tid',fmt(t)],['Bästa snabbtävling här',fmt(isBest?t:b.time)]);
   }
   const c=W.cut;
@@ -1907,8 +1945,9 @@ $('sDrop').onclick=()=>{clearRec();openTracks()};
 let view=store.get('hk-view')==='fp'?'fp':'tp';
 function toggleView(){view=view==='fp'?'tp':'fp';store.set('hk-view',view);toast(view==='fp'?'Förstapersonsvy':'Tredjepersonsvy')}
 $('bView').onclick=toggleView;
-const updMute=()=>{$('bMute').textContent=muted?'🔇':'🔊';sfxMute(muted)};
-$('bMute').onclick=()=>{muted=!muted;store.set('hk-muted',muted?'1':'0');updMute()};updMute();
+// the sound button steps through: sound and music, sound only, silent
+const updMute=()=>{$('bMute').textContent=muted?'🔇':music?'🎵':'🔊';sfxMute(muted)};
+$('bMute').onclick=()=>{if(muted){muted=false;music=true}else if(music)music=false;else muted=true;store.set('hk-muted',muted?'1':'0');store.set('hk-music',music?'1':'0');updMute();toast(muted?'Ljudet är av':music?'Ljud och musik':'Bara ljud')};updMute();
 $('seed').value=store.get('hk-seed')||'Mitt kvarter';
 $('seed').addEventListener('input',()=>{showBest()});$('seed').addEventListener('change',()=>{store.set('hk-seed',$('seed').value);if(selWorld==='gen'&&state==='menu')prepareWorld(currentKey(),true)});
 $('seed').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('seed').blur();startGame('race')}});
@@ -2000,7 +2039,7 @@ function frame(t){
   if(dt>0){const k=Math.min(1,10*dt);accW.x+=((P.vx-lastV.vx)/dt-accW.x)*k;accW.y+=((P.vy-lastV.vy)/dt-accW.y)*k;accW.z+=((P.vz-lastV.vz)/dt-accW.z)*k;lastV.vx=P.vx;lastV.vy=P.vy;lastV.vz=P.vz}
   _ua.set(clamp(accW.x,-25,25),clamp(accW.y,-25,25)+9.81,clamp(accW.z,-25,25)).applyQuaternion(_balQ.copy(P.q).invert());
   const balPitch=P.grounded?clamp(_ua.z/Math.max(2,_ua.y),-0.8,0.8):0;
-  const rs=bail?{hand:board.position,reach:0}:RIDER.update({pitch:balPitch,sp,thr:P.thr||0,brake:!!P.brake,lean:leanS,yaw:latA,vy:P.vy||0,air:!P.grounded,landed:P.landed||0,kick:kickT,hw:curShape.hw,groundY:-(P.y-P.gy)+0.02,dt});
+  const rs=bail?{hand:board.position,reach:0}:RIDER.update({pitch:balPitch,sp,thr:P.thr||0,brake:!!P.brake,press:!!P.press,lean:leanS,yaw:latA,vy:P.vy||0,air:!P.grounded,landed:P.landed||0,kick:kickT,hw:curShape.hw,groundY:-(P.y-P.gy)+0.02,dt});
   // deep turn at speed: the inner hand brushes through tall grass
   if(playing&&rs.reach>0.5&&sp>7&&P.grounded&&W.n)handBrush(rs.hand,dt);
   cutFlash*=Math.exp(-5*dt);
@@ -2042,7 +2081,12 @@ function frame(t){
     if(fovNow!==50){fovNow=50;camera.fov=50;camera.updateProjectionMatrix()}
   }else{
     const hT=!P.grounded&&sp>3?Math.atan2(P.vx,P.vz):P.h;let dh=hT-camH;dh=Math.atan2(Math.sin(dh),Math.cos(dh));camH+=dh*Math.min(1,4*dt);
-    const cx=Math.sin(camH),cz=Math.cos(camH),dist=5.3+sp*0.03,hgt=2.25+sp*0.012;
+    const cx=Math.sin(camH),cz=Math.cos(camH),e=v=>1-Math.exp(-v*dt);
+    // the camera follows the ride: further out with speed and in the air, up over a downhill and low on a climb,
+    // sinking when you press down, always eased so nothing jerks
+    camSp+=(sp-camSp)*e(2.5);camAir+=((!P.grounded&&P.y-P.gy>0.9?1:0)-camAir)*e(P.grounded?4:2);camPress+=((P.press?1:0)-camPress)*e(5);
+    camSlope+=(clamp((P.vy||0)/Math.max(4,sp),-0.6,0.6)-camSlope)*e(2.5);
+    const dist=5.1+camSp*0.055+camAir*1.5,hgt=2.2+camSp*0.012+camAir*0.7-camPress*0.3-camSlope*1.5;
     let tx=P.x-cx*dist,ty=P.y+hgt,tz=P.z-cz*dist,k=1-Math.exp(-7*dt);
     // a house between the rider and the camera: move the camera in front of it (fast, so it never shows the inside)
     if(W.houseMesh){camRay.ray.origin.set(P.x,P.y+1.3,P.z);camRay.ray.direction.set(tx-P.x,ty-P.y-1.3,tz-P.z);const L=camRay.ray.direction.length();camRay.ray.direction.multiplyScalar(1/L);camRay.far=L+0.4;
@@ -2051,8 +2095,8 @@ function frame(t){
     camera.position.x+=(tx-camera.position.x)*k;camera.position.y+=(ty-camera.position.y)*k;camera.position.z+=(tz-camera.position.z)*k;
     shake*=Math.exp(-6*dt);
     camera.position.x+=(Math.random()-0.5)*shake;camera.position.y+=(Math.random()-0.5)*shake;
-    camera.lookAt(P.x+fx*4,P.y+0.9,P.z+fz*4);
-    const fov=Math.min(92,60+sp*0.8+(P.bst?7:0));if(Math.abs(fov-fovNow)>0.2){fovNow=fov;camera.fov=fov;camera.updateProjectionMatrix()}
+    camera.lookAt(P.x+fx*4,P.y+0.9+camSlope*2.5-camAir*0.3,P.z+fz*4);if(!calmMotion.matches)camera.rotateZ(leanS*0.1);
+    const fov=Math.min(94,59+camSp*0.85+flow*3+(P.bst?7:0));if(Math.abs(fov-fovNow)>0.2){fovNow=fov;camera.fov=fov;camera.updateProjectionMatrix()}
   }
 
   if(state!=='menu'&&state!=='garage'){
@@ -2078,6 +2122,9 @@ function frame(t){
   mowLevel*=Math.exp(-4*dt);
   audioFrame((playing||state==='done'||state==='garage')&&!muted,state==='garage'?0:sp,!!P.bst,!!P.grounded,mowLevel,cfg.edge==='laser'&&(playing||state==='garage')&&!muted,!!active&&!muted,dt);
 
+  musicFrame((playing||state==='done')&&!muted&&music,sp,flow,!!P.grounded);
+  {const s=Math.max(sp,0.1);if(sp>1)W.grass.wake(P.x,P.z,P.vx/s,P.vz/s,(playing||state==='done')&&P.y-P.gy<1.5?clamp((sp-3)/18,0,1)*0.9:0);else W.grass.wake(P.x,P.z,fx,fz,0)}
+  life.update(t/1000,renderer.domElement.height);
   if(W.grass)W.grass.update(camera.position,t/1000,SUN_DIR);
   if(import.meta.env.DEV&&window.__hkCam)window.__hkCam(camera,board);
   sky.position.copy(camera.position);
@@ -2092,7 +2139,7 @@ requestAnimationFrame(frame);
 if(/[?&]perf=1/.test(location.search)){Perf.enableGpu(renderer);Perf.showOverlay(()=>({träd:W&&W.trees?W.trees.length:0,kroppar:Phys.colliderCount(),skugga:shadowLvl,gräs:grassQ,pr:prNow}))}
 document.addEventListener('visibilitychange',()=>{sfxPause(document.hidden)});
 // debugging in development mode
-if(import.meta.env.DEV)window.__hk={P,get W(){return W},get state(){return state},keys,Phys,get shape(){return curShape},cfg,renderer,sun,scene,camera,RIDER,Backend,sfxState,get Net(){return Net},get riderModel(){return riderModel},board,startBail,get bail(){return bail},get POST(){return POST},unlockBench(){benchLock=false}};
+if(import.meta.env.DEV)window.__hk={P,get W(){return W},get state(){return state},keys,Phys,get shape(){return curShape},cfg,renderer,sun,scene,camera,RIDER,Backend,sfxState,get Net(){return Net},get riderModel(){return riderModel},get flow(){return flow},set flow(v){flow=v},life,musicState,board,startBail,get bail(){return bail},get POST(){return POST},unlockBench(){benchLock=false}};
 // dev only: benchmark. Builds a saved place from tests/fixtures/<name>.json with fixed settings, renders
 // two fixed views for exact counts, then rides on autopilot along the generated route and records every frame.
 if(import.meta.env.DEV)window.__hkBench=async(name,rideSec=8,steps=480)=>{
@@ -2140,3 +2187,5 @@ if(import.meta.env.DEV)window.__hkTour=async(q,half=450)=>{
   return{q,place:h.name.slice(0,80),lat:+h.lat.toFixed(3),zone:W.terrain?.zone??TER?.zone,treeline:Math.round(TER?.treeline??0),base:Math.round(TER?.base??0),relief:Math.round(hi-lo),
     trees:W.trees.length,species:sp,houses:W.obs.filter(o=>o.t==='p').length,streets:(W.mapStreets||[]).length,grassM2:Math.round(W.totalArea)};
 };
+// dev: run n physics steps at once with input from fn (headless tests render far slower than real time)
+if(import.meta.env.DEV)window.__hkStep=(n,fn)=>{let bails=0,soft=0,air=0,sum=0,top=0;for(let i=0;i<n;i++){const f0=flow,b0=!!bail;physics(1/60,bail?NOINPUT:fn(P,i));if(bail)updateBail(1/60);mow(1/60);if(bail&&!b0)bails++;if(P.landed>2.5&&flow>f0+0.1)soft++;if(!P.grounded)air++;const s=Math.hypot(P.vx,P.vz);sum+=s;top=Math.max(top,s)}return{bails,soft,air:Math.round(100*air/n),avg:+(sum/n*3.6).toFixed(1),top:+(top*3.6).toFixed(1),flow:+flow.toFixed(2),why:window.__lastBail}};

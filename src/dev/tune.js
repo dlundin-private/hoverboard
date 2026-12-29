@@ -26,11 +26,14 @@ export async function openTuning(gameTune) {
   add(f2, TUNE, 'uphillAssist', 0, 1, 0.05, 'hjälp uppför');
   add(f2, TUNE, 'drag', 0.1, 1.2, 0.01, 'luftmotstånd');
   add(f2, TUNE, 'roll', 0, 0.3, 0.005, 'glidfriktion');
+  add(f2, TUNE, 'keep', 1, 30, 1, 'behåll överfart (m/s)');
   add(f2, TUNE, 'kickV', 1, 8, 0.1, 'sparkfart (m/s)');
   const f3 = gui.addFolder('Sväng och hopp');
   add(f3, TUNE, 'aLat', 5, 35, 0.5, 'max sidokraft');
   add(f3, TUNE, 'grip', 1, 15, 0.1, 'sidogrepp');
   add(f3, TUNE, 'jumpV', 2, 10, 0.1, 'hopp (m/s)');
+  add(f3, TUNE, 'pump', 0, 3, 0.05, 'pumpning (x g)');
+  add(f3, TUNE, 'dive', 0, 25, 0.5, 'dyk i luften (m/s²)');
   const f4 = gui.addFolder('Vurpor');
   add(f4, gameTune, 'knock', 5, 25, 0.5, 'stöt för vurpa (m/s)');
   add(f4, TUNE, 'softKnock', 0, 1, 0.05, 'mjuka stötar räknas');

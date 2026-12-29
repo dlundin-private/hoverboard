@@ -22,6 +22,7 @@ export const TUNE = {
   springHz: SPRING_HZ, springZeta: SPRING_ZETA, hover: HOVER, hoverIdle: HOVER_IDLE,
   acc: ACC, brake: 28, uphillAssist: 0.7, drag: DRAG, roll: ROLL, grip: GRIP, aLat: A_LAT,
   kickV: KICK_V, jumpV: JUMP_V, softKnock: 0.33,
+  pump: 1.5, pumpUp: 2.5, dive: 9, keep: 14,             // pressing down: extra pull along the slope (x gravity), extra fall in the air (m/s²)
 };
 export const TUNE_DEFAULTS = { ...TUNE };
 const RAY_LEN = 1.6;
@@ -44,7 +45,7 @@ export const physicsReady = () => ready;
 
 const S = {
   world: null, body: null, col: null, shape: null,
-  corners: [], wasGrounded: true, gy: 0,
+  corners: [], wasGrounded: true, gy: 0, press: 0,
   normal: new THREE.Vector3(0, 1, 0),
   debris: [], trees: [], cutMap: new Map(),
 };
@@ -252,7 +253,9 @@ export function stepBoard(dt, ctl, out) {
   // the board rises from idle height to full hover height as it picks up speed
   // while the rider pushes off, the board stays low so the push foot reaches the ground
   const hsp = ctl.kicking ? 0 : Math.min(1, Math.hypot(_v.x, _v.z) / 6), hov = TUNE.hoverIdle + (TUNE.hover - TUNE.hoverIdle) * hsp * hsp * (3 - 2 * hsp);
-  const rest = hov + (MASS * GRAVITY) / kTot;
+  // pressing down: the rider sinks and the board rides lower
+  S.press += ((ctl.press && !ctl.kicking ? 1 : 0) - S.press) * Math.min(1, 10 * dt);
+  const rest = Math.max(TUNE.hoverIdle, hov - 0.14 * S.press) + (MASS * GRAVITY) / kTot;
   let hits = 0, gsum = 0; _n.set(0, 0, 0);
   const down = { x: -_up.x, y: -_up.y, z: -_up.z };
   // the front rays look a bit ahead along the velocity, so the springs have time to lift before a ramp
@@ -260,7 +263,8 @@ export function stepBoard(dt, ctl, out) {
   // Hover rays look through vegetation the board can cut at this speed (hedges, bushes, fences for the laser):
   // the board then sinks into it and slices it instead of floating on top of it.
   const spNow = Math.hypot(_v.x, _v.z);
-  const seeThrough = (c2) => { const o = S.cutMap.get(c2.handle); return !(o && (o.kind === 'hedge' || o.kind === 'bush' || o.kind === 'fence') && ctl.canCut && ctl.canCut(o, spNow / 1.12, true)); };   // only with a clear margin over the cutting speed
+  // (a collider dropped since the last step can still be found by a ray or a pair, and then comes as null: skip it)
+  const seeThrough = (c2) => { if (!c2) return false; const o = S.cutMap.get(c2.handle); return !(o && (o.kind === 'hedge' || o.kind === 'bush' || o.kind === 'fence') && ctl.canCut && ctl.canCut(o, spNow / 1.12, true)); };   // only with a clear margin over the cutting speed
   for (const corner of S.corners) {
     _r.copy(corner).applyQuaternion(_q); _p.set(t.x + _r.x, t.y + _r.y, t.z + _r.z);
     const o = corner.z > 0 ? ahead : 0;
@@ -275,7 +279,7 @@ export function stepBoard(dt, ctl, out) {
     if ((!hit || d < 0) && _up.y < 0.5) continue;
     if (!hit || d < 0) {
       const top = { x: _p.x, y: _p.y + 3, z: _p.z };
-      const h2 = world.castRayAndGetNormal(new RAPIER.Ray(top, { x: 0, y: -1, z: 0 }), 3 + RAY_LEN, false, undefined, undefined, S.col, b, (c2) => c2 === S.groundCol || c2.handle === (S.groundCol && S.groundCol.handle));
+      const h2 = world.castRayAndGetNormal(new RAPIER.Ray(top, { x: 0, y: -1, z: 0 }), 3 + RAY_LEN, false, undefined, undefined, S.col, b, (c2) => !!c2 && (c2 === S.groundCol || c2.handle === (S.groundCol && S.groundCol.handle)));
       if (!h2) continue;
       hit = h2; d = (_p.y - (top.y - h2.timeOfImpact)) * Math.max(0.3, _up.y);
     }
@@ -318,6 +322,9 @@ export function stepBoard(dt, ctl, out) {
     const vtop = ctl.boosting ? base + ctl.bTop : base;
     const a0 = (ctl.thr > 0 ? TUNE.acc * ctl.thr : 0) + (ctl.boosting ? ctl.bAcc : 0);
     if (vf < vtop) F = need(vf) + MASS * a0 * (1 - vf / vtop);
+    // Above top speed it adds nothing but still holds against part of the air, less and less over the next
+    // `keep` m/s, so speed won from slopes, landings and boost lasts instead of vanishing at once.
+    else F = need(vf) * Math.max(0, 1 - (vf - vtop) / TUNE.keep);
     // uphill the motor takes 70 % of gravity's braking, so ramps and slopes do not eat all the speed
     if (f.y > 0) F += TUNE.uphillAssist * MASS * GRAVITY * f.y * Math.max(ctl.thr, ctl.boosting ? 1 : 0);
   } else if (ctl.thr > 0 && fs < -0.3) {
@@ -325,6 +332,16 @@ export function stepBoard(dt, ctl, out) {
     F = TUNE.brake * 0.6 * MASS * ctl.thr + (f.y > 0 ? TUNE.uphillAssist * MASS * GRAVITY * f.y * ctl.thr : 0);   // facing uphill: also hold against the slope
   } else if (ctl.thr < 0) F = fs > 1 ? TUNE.brake * MASS * ctl.thr : (fs > -8 ? 9 * MASS * ctl.thr : 0);
   if (!grounded) F *= 0.15;
+  // Pumping: pressing down makes slopes pull harder, and more so uphill (the motor hides part of a climb).
+  // Pressing downhill and letting go before the climb gains speed; just holding it does not pay.
+  let pump = 0;
+  if (ctl.press && grounded && fs > 1) {
+    pump = -TUNE.pump * GRAVITY * f.y;
+    if (pump > 0) pump *= Math.max(0, Math.min(1, (42 - fs) / 8));   // fades out toward 150 km/h
+    else pump *= TUNE.pumpUp;
+    F += MASS * pump;
+  }
+  out.pump = pump;
   let ix = f.x * F * dt, iy = f.y * F * dt, iz = f.z * F * dt;
   if (ctl.kickDv && grounded) { ix += f.x * MASS * ctl.kickDv; iy += f.y * MASS * ctl.kickDv; iz += f.z * MASS * ctl.kickDv; }
   // air drag and hover friction
@@ -333,12 +350,13 @@ export function stepBoard(dt, ctl, out) {
   ix -= (TUNE.drag * vm + roll) * _v.x * dt; iz -= (TUNE.drag * vm + roll) * _v.z * dt; iy -= TUNE.drag * vm * _v.y * dt;
   // lateral grip allows a little drift
   if (grounded) { const g = -MASS * lat * (1 - Math.exp(-TUNE.grip * dt)); ix += _right.x * g; iy += _right.y * g; iz += _right.z * g; }
+  if (ctl.press && !grounded) iy -= MASS * TUNE.dive * dt;   // in the air: dive for the landing
   b.applyImpulse({ x: ix, y: iy, z: iz }, true);
 
   // jump
   let jumped = false;
   if (ctl.jump && grounded) {
-    const v = b.linvel(); b.setLinvel({ x: v.x, y: Math.max(v.y, 0) + TUNE.jumpV, z: v.z }, true); jumped = true;
+    const v = b.linvel(); b.setLinvel({ x: v.x, y: Math.max(v.y, 0) + TUNE.jumpV * (1 + 0.3 * (ctl.charge || 0)), z: v.z }, true); jumped = true;
   }
 
   // steering: yaw rate around the ground normal
@@ -384,6 +402,7 @@ export function stepBoard(dt, ctl, out) {
   if (ctl.canCut) {
     const preSp = Math.hypot(pre.x, pre.z);
     world.contactPairsWith(S.col, (c2) => {
+      if (!c2) return;
       const o = S.cutMap.get(c2.handle); if (!o || cuts.includes(o)) return;
       let touch = false;
       world.contactPair(S.col, c2, (m) => { for (let i = 0; i < m.numContacts(); i++) if (m.contactDist(i) < 0.05) touch = true; });
@@ -392,6 +411,7 @@ export function stepBoard(dt, ctl, out) {
     // bushes (sensors): cut them at cutting speed, otherwise plough through and lose speed
     let inBush = false;
     world.intersectionPairsWith(S.col, (c2) => {
+      if (!c2) return;
       const o = S.cutMap.get(c2.handle); if (!o || o.kind !== 'bush' || cuts.includes(o)) return;
       if (ctl.canCut(o, preSp)) cuts.push(o); else inBush = true;
     });
@@ -409,7 +429,7 @@ export function stepBoard(dt, ctl, out) {
   if (impact > 0) {
     let hard = false, any = false;
     const hit = [];
-    world.contactPairsWith(S.col, (c2) => { if (S.groundCol && c2.handle === S.groundCol.handle) return; any = true; const o = S.cutMap.get(c2.handle); hit.push(o ? o.kind : (S.obsByCol && S.obsByCol.get(c2.handle)) || 'other'); if (!o || (o.kind !== 'hedge' && o.kind !== 'bush')) hard = true; });
+    world.contactPairsWith(S.col, (c2) => { if (!c2) return; if (S.groundCol && c2.handle === S.groundCol.handle) return; any = true; const o = S.cutMap.get(c2.handle); hit.push(o ? o.kind : (S.obsByCol && S.obsByCol.get(c2.handle)) || 'other'); if (!o || (o.kind !== 'hedge' && o.kind !== 'bush')) hard = true; });
     out.hitKinds = hit;
     // a ramp turns the board upward rather than stopping it: count only the speed really lost, not the change of direction
     if (hit.length && hit.every((k) => k === 'ramp')) impact = Math.max(0, Math.hypot(pre.x, pre.y, pre.z) - Math.hypot(post.x, post.y, post.z));
@@ -426,6 +446,7 @@ export function stepBoard(dt, ctl, out) {
   out.q.copy(_q);
   out.grounded = grounded; out.gy = S.gy;
   out.landed = grounded && !S.wasGrounded ? -pre.y : 0;
+  out.landN = out.landed ? Math.max(0, -(pre.x * S.normal.x + pre.y * S.normal.y + pre.z * S.normal.z)) : 0;   // how hard it met the ground itself
   out.jumped = jumped; out.impact = impact; out.cuts = cuts;
   S.wasGrounded = grounded;
 
