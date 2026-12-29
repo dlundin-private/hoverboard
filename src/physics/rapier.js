@@ -22,7 +22,7 @@ export const TUNE = {
   springHz: SPRING_HZ, springZeta: SPRING_ZETA, hover: HOVER, hoverIdle: HOVER_IDLE,
   acc: ACC, brake: 28, uphillAssist: 0.7, drag: DRAG, roll: ROLL, grip: GRIP, aLat: A_LAT,
   kickV: KICK_V, jumpV: JUMP_V, softKnock: 0.33,
-  pump: 1.5, pumpUp: 2.5, dive: 9, keep: 14,             // pressing down: extra pull along the slope (x gravity), extra fall in the air (m/s²)
+  pump: 1.5, pumpUp: 2.5, dive: 9, keep: 14, hug: 9,             // pressing down: extra pull along the slope (x gravity), extra fall in the air (m/s²)
 };
 export const TUNE_DEFAULTS = { ...TUNE };
 const RAY_LEN = 1.6;
@@ -45,7 +45,7 @@ export const physicsReady = () => ready;
 
 const S = {
   world: null, body: null, col: null, shape: null,
-  corners: [], wasGrounded: true, gy: 0, press: 0,
+  corners: [], wasGrounded: true, gy: 0, press: 0, airTime: 0, jumpAir: false, spinOk: false, jumpT: 0, hov: 0.16, airUp: new THREE.Vector3(0, 1, 0),
   normal: new THREE.Vector3(0, 1, 0),
   debris: [], trees: [], cutMap: new Map(),
 };
@@ -227,7 +227,7 @@ export function placeBoard(x, z, h, shape, gy = 0) {
   b.setTranslation({ x: x + nx * HOVER_IDLE, y: gy + ny * HOVER_IDLE + 0.05, z: z + nz * HOVER_IDLE }, true);
   b.setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w }, true);
   b.setLinvel({ x: 0, y: 0, z: 0 }, true); b.setAngvel({ x: 0, y: 0, z: 0 }, true);
-  S.wasGrounded = true; S.gy = gy;
+  S.wasGrounded = true; S.gy = gy; S.airTime = S.jumpT = 0; S.hov = TUNE.hoverIdle; S.jumpAir = S.spinOk = false;
 }
 
 /** Sets the board's horizontal velocity (x, z) but keeps the vertical one. */
@@ -240,6 +240,7 @@ export function setPlanarVel(vx, vz) {
  * ctl: {thr, steer, jump, boosting, top (top speed bonus), bTop, turn}
  */
 export function stepBoard(dt, ctl, out) {
+  if (!S.col) { out.cuts = []; out.landed = out.impact = 0; out.jumped = false; return; }   // a new world whose board is not placed yet
   const b = S.body, world = S.world;
   const t = b.translation(), rq = b.rotation(), lv = b.linvel(), av = b.angvel();
   activateNear(t.x, t.z);
@@ -252,7 +253,10 @@ export function stepBoard(dt, ctl, out) {
   const c = 2 * TUNE.springZeta * Math.sqrt(kTot * MASS) / 4;
   // the board rises from idle height to full hover height as it picks up speed
   // while the rider pushes off, the board stays low so the push foot reaches the ground
-  const hsp = ctl.kicking ? 0 : Math.min(1, Math.hypot(_v.x, _v.z) / 6), hov = TUNE.hoverIdle + (TUNE.hover - TUNE.hoverIdle) * hsp * hsp * (3 - 2 * hsp);
+  const hsp = ctl.kicking ? 0 : Math.min(1, Math.hypot(_v.x, _v.z) / 6), want = TUNE.hoverIdle + (TUNE.hover - TUNE.hoverIdle) * hsp * hsp * (3 - 2 * hsp);
+  // The height changes at a steady pace: the springs are stiff, so a sudden step (the last kick is done and
+  // the board is already fast) would throw the board a metre into the air.
+  S.hov += Math.max(-1.2 * dt, Math.min(0.35 * dt, want - S.hov)); const hov = S.hov;
   // pressing down: the rider sinks and the board rides lower
   S.press += ((ctl.press && !ctl.kicking ? 1 : 0) - S.press) * Math.min(1, 10 * dt);
   const rest = Math.max(TUNE.hoverIdle, hov - 0.14 * S.press) + (MASS * GRAVITY) / kTot;
@@ -304,6 +308,20 @@ export function stepBoard(dt, ctl, out) {
     groundY = hit ? t.y - hit.timeOfImpact : S.gy;
   }
   S.gy = groundY;
+  // In the air: a short hop over a bump is still riding; a jump, or real height, is trick air where you can
+  // spin and flip. The board aims to land flat on the slope it is coming down on, a moment ahead.
+  const height = t.y - groundY;
+  S.jumpT -= dt;   // just after a jump the springs still reach the ground: that is not a landing
+  if (grounded) { S.airTime = 0; if (S.jumpT <= 0) S.jumpAir = S.spinOk = false; S.airUp.copy(_n); } else {
+    S.airTime += dt;
+    if (height > 2.2) S.jumpAir = true;
+    if (Math.abs(ctl.steer) < 0.15) S.spinOk = true;   // without a jump, a spin needs a fresh turn of the stick: a held carve does not spin you
+    const la = 0.25, h2 = world.castRayAndGetNormal(new RAPIER.Ray({ x: t.x + _v.x * la, y: t.y + 2, z: t.z + _v.z * la }, { x: 0, y: -1, z: 0 }), 14, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, S.col, b);
+    const far = h2 && h2.normal.y > 0.6 ? Math.max(0, Math.min(1, (h2.timeOfImpact - 5) / 9)) : 1;   // high up: level
+    _a.copy(UP); if (far < 1) _a.set(h2.normal.x, h2.normal.y, h2.normal.z).lerp(UP, far);
+    S.airUp.lerp(_a, Math.min(1, 8 * dt)).normalize();
+  }
+  const trick = !grounded && S.jumpAir, spin = trick && S.spinOk;
 
   // directions in the ground plane
   const n = grounded ? _n : UP;
@@ -351,12 +369,14 @@ export function stepBoard(dt, ctl, out) {
   // lateral grip allows a little drift
   if (grounded) { const g = -MASS * lat * (1 - Math.exp(-TUNE.grip * dt)); ix += _right.x * g; iy += _right.y * g; iz += _right.z * g; }
   if (ctl.press && !grounded) iy -= MASS * TUNE.dive * dt;   // in the air: dive for the landing
+  // small hops: the board holds on to the ground, so a bumpy downhill does not leave you floating without grip
+  if (!grounded && !trick && height < 0.9) iy -= MASS * TUNE.hug * dt;
   b.applyImpulse({ x: ix, y: iy, z: iz }, true);
 
   // jump
   let jumped = false;
   if (ctl.jump && grounded) {
-    const v = b.linvel(); b.setLinvel({ x: v.x, y: Math.max(v.y, 0) + TUNE.jumpV * (1 + 0.3 * (ctl.charge || 0)), z: v.z }, true); jumped = true;
+    const v = b.linvel(); b.setLinvel({ x: v.x, y: Math.max(v.y, 0) + TUNE.jumpV * (1 + 0.3 * (ctl.charge || 0)), z: v.z }, true); jumped = true; S.jumpAir = S.spinOk = true; S.jumpT = 0.2;
   }
 
   // steering: yaw rate around the ground normal
@@ -364,7 +384,13 @@ export function stepBoard(dt, ctl, out) {
   // so at high speed the turn gets wide. In the air the rider can rotate the board freely (the velocity does not follow).
   const vabs = Math.abs(fs);
   const turn = Math.min(2.6 * ctl.turn * (0.4 + 0.6 * Math.min(1, vabs / 3)), TUNE.aLat * ctl.turn / Math.max(1, vabs)) * (fs < -0.5 ? -1 : 1);
-  const target = grounded ? -ctl.steer * turn : -ctl.steer * 3.2;
+  let target = -ctl.steer * (grounded || !spin ? turn : 3.2);
+  if (!grounded && sp > 3 && (!spin || !ctl.steer) && _up.y > 0.35) {
+    // the nose follows the way you are going (tail first after a half spin), gently after a trick
+    let e = Math.atan2(_v.x, _v.z) - Math.atan2(_fwd.x, _fwd.z); e = Math.atan2(Math.sin(e), Math.cos(e));
+    if (spin && Math.abs(e) > Math.PI / 2) e -= Math.sign(e) * Math.PI;
+    target = Math.max(-3, Math.min(3, e * (spin ? 2.5 : 6)));
+  }
   const wn = _w.dot(n);
   _w.addScaledVector(n, (target - wn) * Math.min(1, 12 * dt));
   // keep the board upright: rotate toward the ground normal (in the air toward vertical, weaker)
@@ -376,7 +402,7 @@ export function stepBoard(dt, ctl, out) {
     // In the air: flip input spins the board around its own side axis (front/back flips).
     // Without input the rider levels the board when it is near upright, otherwise it keeps rotating.
     const side = _a.set(1, 0, 0).applyQuaternion(_q);
-    if (ctl.flip) {
+    if (ctl.flip && trick) {
       const ws = _w.dot(side);
       _w.addScaledVector(side, (ctl.flip * 7.5 - ws) * Math.min(1, 8 * dt));
     } else if (_up.y <= 0.35) {
@@ -384,9 +410,9 @@ export function stepBoard(dt, ctl, out) {
       const ws = _w.dot(side);
       if (Math.abs(ws) > 1 && Math.abs(ws) < 5) _w.addScaledVector(side, (Math.sign(ws) * 5 - ws) * Math.min(1, 8 * dt));
     } else {
-      const err = _p.copy(_up).cross(UP);
+      const err = _p.copy(_up).cross(S.airUp);
       const wPerp = _right.copy(_w).addScaledVector(UP, -_w.y);
-      _w.addScaledVector(err, 30 * dt).addScaledVector(wPerp, -9 * dt);
+      _w.addScaledVector(err, 70 * dt).addScaledVector(wPerp, -14 * dt);
     }
   }
   b.setAngvel(v3(_w), true);
@@ -448,6 +474,7 @@ export function stepBoard(dt, ctl, out) {
   out.landed = grounded && !S.wasGrounded ? -pre.y : 0;
   out.landN = out.landed ? Math.max(0, -(pre.x * S.normal.x + pre.y * S.normal.y + pre.z * S.normal.z)) : 0;   // how hard it met the ground itself
   out.jumped = jumped; out.impact = impact; out.cuts = cuts;
+  out.trickAir = trick;
   S.wasGrounded = grounded;
 
   updateLoose(dt);
