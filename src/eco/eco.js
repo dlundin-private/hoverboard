@@ -1,6 +1,6 @@
 // Biodiversity: turns a monoculture of grass into a living landscape (rules in docs/biodiversity.md).
 //
-// The board either mows or sows. Sowing only works on mown ground. The map is divided into plots; a plot is
+// The board mows in front and, when sowing is on, sows behind. Seeds only take on mown ground. The map is divided into plots; a plot is
 // worth n(n+1)/2 points where n is the number of species established in it, so mixing pays and replacing
 // one monoculture with another does not. Points unlock more species. Where three or more species grow
 // together they spread on their own into the grass around them.
@@ -51,7 +51,8 @@ export class Eco {
     this.nx = Math.ceil((o.b.maxX - o.b.minX) / PLOT); this.nz = Math.ceil((o.b.maxZ - o.b.minZ) / PLOT);
     this.cap = o.phone ? 16000 : 30000; this.nearR = o.phone ? 55 : 80; this.nearCap = o.phone ? 700 : 1700; this.woodyCap = o.phone ? 220 : 400;
     this.u = { uT: { value: 0 }, uB: { value: new THREE.Vector4() } };
-    this.sow = false; this.sel = 0; this.dist = 0; this.nextWoody = 0;
+    this.sow = false; this.sel = -1;   // sel: the species in the board's capsule, -1 = empty
+    this.dist = 0; this.nextWoody = 0;
     this.build(); this.clear();
   }
 
@@ -163,6 +164,7 @@ export class Eco {
 
   /** The board passes at (x,z), direction (fx,fz), having moved ds metres: sow what is chosen. Returns seeds sown, or -1 on unmown ground. */
   sowAt(x, z, fx, fz, ds) {
+    if (this.sel < 0) return 0;
     this.dist += ds; if (this.dist < 0.4) return 0;
     const step = this.dist; this.dist = 0;
     const kind = PLANTS[this.sel].kind; let n = 0;
@@ -198,7 +200,7 @@ export class Eco {
     if (to >= 0 && this.kinds[to] && this.plots[to].length < 170) this.plant(q.sp, x, z, undefined, true);
   }
 
-  setSel(i) { if (i >= 0 && i < this.open) this.sel = i; }
+  setSel(i) { if (i >= 0 && i < this.open) { this.sel = i; this.dirty = true; } }
 
   update(dt, P, moving) {
     const T = (this.u.uT.value += dt); this.u.uB.value.set(P.x, P.z, moving, 0);
@@ -241,7 +243,7 @@ export class Eco {
     this.all.forEach((q, i) => { const x = Math.floor((q.x - b.minX) * 16), z = Math.floor((q.z - b.minZ) * 16); A[i * 5] = q.sp; A[i * 5 + 1] = x & 255; A[i * 5 + 2] = x >> 8; A[i * 5 + 3] = z & 255; A[i * 5 + 4] = z >> 8; });
     const D = this.grass.data, runs = []; let on = 0, len = 0; const put = (v) => { while (v > 127) { runs.push((v & 127) | 128); v >>>= 7; } runs.push(v); };
     for (let k = 0; k < D.length; k += 4) { const m = D[k] > 0 && D[k] <= MOWN ? 1 : 0; if (m === on) len++; else { put(len); on = m; len = 1; } } put(len);
-    this.store.set(SAVE, JSON.stringify({ v: 1, open: this.open, plants: b64(A), mown: b64(Uint8Array.from(runs)) }));
+    this.store.set(SAVE, JSON.stringify({ v: 1, open: this.open, sel: this.sel, plants: b64(A), mown: b64(Uint8Array.from(runs)) }));
     this.dirty = false; return true;
   }
 
@@ -253,11 +255,15 @@ export class Eco {
       const A = unb64(s.plants), b = this.b;
       for (let i = 0; i + 4 < A.length; i += 5) { if (A[i] >= NS) continue; const q = this.plant(A[i], b.minX + ((A[i + 1] | (A[i + 2] << 8)) + 0.5) / 16, b.minZ + ((A[i + 3] | (A[i + 4] << 8)) + 0.5) / 16, -1000, true); if (q) this.mature(q, true), q.slot !== undefined && this.pose(q, 1); }
       this.growing = []; this.open = Math.min(NS, Math.max(this.open, s.open | 0)); while (this.open < NS && this.points >= PLANTS[this.open].need) this.open++;
+      this.sel = Number.isInteger(s.sel) && s.sel < this.open ? s.sel : -1;
       this.grass.dirty = null; this.grass.tex.clearUpdateRanges(); this.grass.tex.needsUpdate = true; this.dirty = false; return true;
     } catch (e) { console.warn('hoverklipp: the saved landscape could not be read', e); return false; }
   }
   /** Starts over with nothing but grass. */
   static forget(store) { store.set(SAVE, ''); }
+
+  /** How far the field is from monoculture to balance, 0-100: a plot is in balance with five species. */
+  balance() { let s = 0; for (const k of this.kinds) s += Math.min(1, k / 5); return (100 * s) / this.kinds.length; }
 
   /** What the menu and the HUD show. */
   stats() { const n = new Set(this.all.map((q) => q.sp)).size, next = PLANTS[this.open]; return { species: n, points: this.points, plants: this.all.length, plots: this.kinds.reduce((a, k) => a + (k >= 3 ? 1 : 0), 0), total: this.nx * this.nz, next: next || null, from: this.open ? PLANTS[this.open - 1].need : 0 }; }

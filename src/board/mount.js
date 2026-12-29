@@ -11,25 +11,28 @@ export const RUN_V = 5;                    // running speed at the jump (m/s)
 const RUN_UP = 0.85, DROP = 0.3, LEAP = 0.36, PICK = 0.42;
 
 export function createMount(rideMin) {     // rideMin: below this speed (m/s) the board cannot pull, so you run
-  const m = { state: 'hold', D: 0, R: 0, runT: 0, idle: 0, air: 0, phase: 0, legs: 0 };
-  m.set = (state) => { m.state = state; m.D = m.R = state === 'ride' ? 1 : 0; m.runT = m.idle = m.air = m.legs = 0; };
+  const m = { state: 'hold', D: 0, R: 0, runT: 0, idle: 0, air: 0, phase: 0, legs: 0, fast: false, wait: false };
+  m.set = (state) => { m.state = state; m.D = m.R = state === 'ride' ? 1 : 0; m.runT = m.idle = m.air = m.legs = 0; m.fast = m.wait = false; };
   /**
-   * inp: {thr, press, jump}; b: {grounded, sp, fwd} (speed, and speed along the nose).
+   * inp: {thr, press, jump}; b: {grounded, sp, fwd, stop} (speed, speed along the nose, and whether
+   * braking to a standstill ends with stepping off instead of backing up).
    * Returns {dv (push this step, m/s), thr (what is left for the motor), still (hold the board in place), event}.
    */
   m.step = (dt, inp, b) => {
     const out = { dv: 0, thr: inp.thr, still: false, event: '' };
     m.air = b.grounded ? 0 : m.air + dt;
+    if (inp.thr >= 0) m.wait = false;
     if (m.state === 'ride') {
-      m.D = m.R = 1;
+      m.D = m.R = 1; if (b.fwd > 1.5) m.fast = true;
       m.idle = b.grounded && b.sp < 0.6 && !inp.thr && !inp.press && !inp.jump ? m.idle + dt : 0;
       if (inp.thr > 0 && b.grounded && b.fwd < rideMin && b.fwd > -1.5) { m.state = 'run'; m.runT = 0; }
       else if (m.idle > 0.5) m.state = 'hold';
+      else if (b.stop && m.fast && inp.thr < 0 && b.grounded && b.fwd < 0.9 && b.sp < 1.5) { m.state = 'hold'; m.wait = true; m.fast = false; m.idle = 0; }
       else return out;
     }
     if (m.state === 'hold') {
       if (inp.thr > 0) { m.state = 'run'; m.runT = 0; }
-      else if (inp.thr < 0 || inp.press || inp.jump || b.sp > 1.5 || m.air > 0.15) { m.state = 'drop'; out.event = 'drop'; }
+      else if ((inp.thr < 0 && !m.wait) || inp.press || inp.jump || b.sp > 1.5 || m.air > 0.15) { m.state = 'drop'; out.event = 'drop'; }
       else out.still = true;
     }
     if (m.state === 'run') {

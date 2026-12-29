@@ -485,34 +485,56 @@ function ecoTree(q,def){
 }
 let ecoTold=false;
 function ecoEvent(type,d){
-  if(type==='unlock'){const p=PLANTS[d];toast('Ny art att så: '+p.name,true);sfx('ring_seg',0.8,1);P.boost=1;addFlow(0.3);seedBarV='';}
+  if(type==='unlock'){const p=PLANTS[d];toast('Ny frökapsel: '+p.name,true);capNew=d;sfx('ring_seg',0.8,1);P.boost=1;addFlow(0.3)}
   else if(type==='plot'){
     for(let k=0;k<Math.min(3,d.n);k++)life.butterfly(d.x+(Math.random()-0.5)*3,hAt(d.x,d.z)+0.7,d.z+(Math.random()-0.5)*3,(Math.random()-0.5)*3,(Math.random()-0.5)*3);
     if(d.n===3&&!ecoTold){ecoTold=true;toast('Tre arter tillsammans: nu sprider de sig själva',true)}else sfx('ring',0.35,1.2)}
 }
-// riding with the seed drill down: seeds fall behind the board, onto mown ground
-let sowMiss=0,sowOk=0;
+// with sowing on, seeds fall behind the board onto the ground it has just mown (or mown before)
+let sowOk=0;
 function sowing(dt,sp,fx,fz,agl){
-  sowMiss=Math.max(0,sowMiss-dt);sowOk=Math.max(0,sowOk-dt);if(agl>1.4||sp<1.5||mount.R<1)return;
+  sowOk=Math.max(0,sowOk-dt);if(agl>1.4||sp<1.5||mount.R<1)return;
   const e=W.eco,n=e.sowAt(P.x-fx*0.9,P.z-fz*0.9,fx,fz,sp*dt);
-  if(n<0){sowMiss=0.4;return}if(!n)return;sowOk=0.5;
+  if(n<=0)return;sowOk=0.5;
   tmpC.set(PLANTS[e.sel].col);for(let q=0;q<Math.min(6,2*n);q++)spawn(P.x-fx*1.1+(Math.random()-0.5),0.35+agl*0.3,P.z-fz*1.1+(Math.random()-0.5),P.vx*0.35+(Math.random()-0.5)*4,1+Math.random()*1.6,P.vz*0.35+(Math.random()-0.5)*4,tmpC.r,tmpC.g,tmpC.b);
   addFlow(n*0.004);P.boost=Math.min(1,P.boost+0.006*n);
 }
-// the seed picker: always in view on a computer, opened with the seed button on a phone
-let seedBarV='',seedOpen=false;
-function setSow(on){const e=W&&W.eco;if(!e)return;e.sow=on;sfx('ui',0.5,on?1.15:0.9);seedBarV=''}
-function pickSeed(i){const e=W&&W.eco;if(!e||i>=e.open)return;e.setSel(i);seedOpen=false;setSow(true)}
-function seedBar(){
-  const e=W&&W.eco,on=!!e&&state==='free',v=on?[e.sow,e.sel,e.open,seedOpen,isTouch()].join():'off';if(v===seedBarV)return;seedBarV=v;
-  const bar=$('seedBar'),tch=isTouch();bar.classList.toggle('hidden',!on||(tch&&!seedOpen));bar.classList.toggle('panel',tch);
-  $('tSow').classList.toggle('hidden',!on);$('tSeed').classList.toggle('hidden',!on);if(!on)return;
-  const dot=c=>{const d=mkE('i','sdot');d.style.background=c;return d};
-  bar.innerHTML='';
-  const m=mkE('button','pill','Klipp');if(!tch)m.appendChild(mkE('kbd',null,'E'));m.setAttribute('aria-pressed',String(!e.sow));m.onclick=()=>{seedOpen=false;setSow(false)};bar.appendChild(m);
-  PLANTS.forEach((p,i)=>{if(i>e.open)return;const lock=i===e.open,b=mkE('button','pill');b.append(dot(lock?'transparent':p.col),lock?'Nästa art: '+p.need+' poäng':p.name);if(!lock&&!tch&&i<9)b.appendChild(mkE('kbd',null,String(i+1)));
-    b.disabled=lock;b.setAttribute('aria-pressed',String(e.sow&&e.sel===i));b.onclick=()=>pickSeed(i);bar.appendChild(b)});
-  $('tSow').textContent=e.sow?'Klipp':'Så';$('tSeed').replaceChildren(dot(PLANTS[e.sel].col),PLANTS[e.sel].name);
+// Seed capsules: nothing to choose while riding. Stop (the rider takes the board in the hand), load a new
+// capsule into the board, and only then the choice comes up. The board always mows; E or the button turns
+// sowing behind it on and off.
+const CAP_IN=0.45;                                   // seconds for a capsule to click into place
+let capOpen=false,capPick=0,capNew=-1,capT=1,capBtnV='';
+const canLoad=()=>!!(W&&W.eco)&&state==='free'&&!bail&&mount.state==='hold'&&Math.hypot(P.vx,P.vz)<0.8;
+const capBusy=()=>capOpen||capT<1;
+function setSow(on){W.eco.sow=on;sfx('ui',0.5,on?1.15:0.9);toast(on?'Sådd på: '+PLANTS[W.eco.sel].name.toLowerCase():'Sådd av')}
+function capAction(){
+  if(!W||!W.eco||state!=='free'||bail||capT<1)return;
+  if(capOpen)loadCap();else if(canLoad())openCap();else if(W.eco.sel<0)toast('Stanna för att ladda en frökapsel');else setSow(!W.eco.sow);
+}
+function openCap(){capOpen=true;capPick=capNew>=0?capNew:Math.max(0,W.eco.sel);capNew=-1;sfx('plank',0.35,1.5);renderCap()}
+function closeCap(){if(!capOpen)return;capOpen=false;$('capsules').classList.add('hidden')}
+function loadCap(){W.eco.setSel(capPick);W.eco.sow=true;closeCap();capT=0;capMesh.material.color.set(PLANTS[capPick].col);capMesh.material.emissive.set(PLANTS[capPick].col);sfx('jump',0.3,1.5)}
+function stepCap(d){const n=W.eco.open;capPick=(capPick+d+n)%n;sfx('ui',0.3,1.2);renderCap()}
+function renderCap(){
+  const e=W.eco,p=PLANTS[capPick],next=PLANTS[e.open],row=$('capRow');row.innerHTML='';
+  for(let i=0;i<e.open;i++){const b=mkE('button','cap');b.style.setProperty('--c',PLANTS[i].col);b.setAttribute('aria-label',PLANTS[i].name);b.setAttribute('aria-pressed',String(i===capPick));b.onclick=()=>{if(i===capPick)loadCap();else{capPick=i;renderCap()}};row.appendChild(b)}
+  $('capName').textContent=p.name;$('capInfo').textContent={flower:'Blomma eller ört',bush:'Buske',tree:'Träd'}[p.kind]+(next?'. Nästa art vid '+next.need+' poäng':'');
+  $('capsules').classList.remove('hidden');
+}
+// the capsule goes into a slot under the board, where the seeds fall out
+const capMesh=new THREE.Mesh(new THREE.CapsuleGeometry(0.075,0.2,4,10).rotateX(Math.PI/2),new THREE.MeshStandardMaterial({roughness:0.25,emissiveIntensity:0.45})),capSlot=new THREE.Group();
+{const rim=new THREE.Mesh(new THREE.CapsuleGeometry(0.11,0.2,3,10).rotateX(Math.PI/2).scale(1,0.25,1),new THREE.MeshStandardMaterial({color:0x20262b,roughness:0.6}));capSlot.add(rim,capMesh);capSlot.position.y=-0.09}
+const CAPCAM=[-3.1,1.3,0];   // camera while loading: right, up, forward of the rider (m)
+function capFrame(dt){
+  const e=W.eco;capSlot.visible=!!e;
+  if(e){
+    if(capOpen&&(!canLoad()||keys.KeyW||keys.ArrowUp||keys.Space||(touch.id!==null&&touch.y<-0.3)))closeCap();   // riding off is always possible
+    if(capT<1){capT=Math.min(1,capT+dt/CAP_IN);if(capT>=1){sfx('snap',0.45,1.6);sfx('ring',0.3,1.3);cutFlash=1.2}}
+    const empty=e.sel<0;capMesh.visible=!empty&&!capOpen;const k=1-capT;capMesh.position.y=-0.03-0.7*k*k;
+    if(!empty&&capT>=1){capMesh.material.color.set(PLANTS[e.sel].col);capMesh.material.emissive.set(PLANTS[e.sel].col)}
+  }else closeCap();
+  const show=!!e&&state==='free'&&!capBusy()&&(canLoad()||e.sel>=0),v=show?(canLoad()?'Ladda':e.sow?'Sådd på':'Sådd av')+(e.sel>=0?PLANTS[e.sel].col:''):'';
+  if(v!==capBtnV){capBtnV=v;const b=$('tSow');b.classList.toggle('hidden',!show);if(show){b.textContent=v.split('#')[0];b.classList.toggle('down',!canLoad()&&e.sow);b.style.borderColor=e.sel>=0?PLANTS[e.sel].col:''}}
 }
 
 // ---------- generated block
@@ -1067,7 +1089,7 @@ function poseMount(){
   return RUN_POSE;
 }
 function buildBoard(){
-  if(parts){board.remove(parts);parts.traverse(o=>{if(o.isMesh){o.geometry.dispose();(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{if(m.map)m.map.dispose();m.dispose()})}})}
+  if(parts){parts.remove(capSlot);board.remove(parts);parts.traverse(o=>{if(o.isMesh){o.geometry.dispose();(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{if(m.map)m.map.dispose();m.dispose()})}})}
   curShape=SHAPES[cfg.shape];
   const shape=curShape.make();
   const geo=new THREE.ExtrudeGeometry(shape,{depth:0.07,bevelEnabled:true,bevelThickness:0.025,bevelSize:0.04,bevelSegments:3,curveSegments:32});
@@ -1107,7 +1129,7 @@ function buildBoard(){
     beamL.position.set(0,0.01,curShape.hl+sl-0.15);parts.add(beamL);
     laserFX={fan1,fan2,sheet,beamL,sl};
   }else laserFX=null;
-  board.add(parts);board.traverse(o=>{if(o.isMesh){o.castShadow=true}});
+  parts.add(capSlot);board.add(parts);board.traverse(o=>{if(o.isMesh){o.castShadow=true}});
   suitMat.color.setHex(cfg.suit);helmMat.color.setHex(cfg.blade);
   trailMat.color.setHex(0xffffff);trailCol.setHex(cfg.blade);
 }
@@ -1191,7 +1213,8 @@ function whoosh(v=0.25){sfx('jump',Math.min(1,v*3))}
 const keys={};let jumpQ=false;
 window.addEventListener('keydown',e=>{if(e.target&&e.target.tagName==='INPUT')return;keys[e.code]=true;
   if((e.code==='KeyV'||e.code==='KeyC')&&!e.repeat&&(state==='race'||state==='free'||state==='countdown'||state==='rec'))toggleView();
-  if(W&&W.eco&&state==='free'&&!e.repeat){if(e.code==='KeyE')setSow(!W.eco.sow);else if(e.code==='KeyQ')pickSeed((W.eco.sel+1)%W.eco.open);else if(/^Digit[1-9]$/.test(e.code))pickSeed(+e.code[5]-1)}
+  if(!e.repeat&&e.code==='KeyE')capAction();
+  if(capOpen){if(e.code==='KeyA'||e.code==='ArrowLeft')stepCap(-1);else if(e.code==='KeyD'||e.code==='ArrowRight')stepCap(1);else if(e.code==='Enter'&&!e.repeat){e.preventDefault();loadCap()}else if(e.code==='Escape')closeCap()}
   if(e.code==='KeyF'&&!e.repeat){showFps=!showFps;store.set('hk-fps',showFps?'1':'0')}
   if(state==='rec'&&!e.repeat){if(e.code==='KeyR')recRing();else if(e.code==='KeyG')recSplit();else if(e.code==='KeyZ')recUndo()}
   if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault()});
@@ -1214,7 +1237,7 @@ tB.addEventListener('pointerdown',e=>{touch.boost=true;tB.classList.add('down');
 const bUp=()=>{touch.boost=false;tB.classList.remove('down')};tB.addEventListener('pointerup',bUp);tB.addEventListener('pointercancel',bUp);
 tJ.addEventListener('pointerdown',e=>{touch.press=true;tJ.classList.add('down');try{tJ.setPointerCapture(e.pointerId)}catch(_){}e.preventDefault()});
 const jUp=go=>{if(touch.press&&go)jumpQ=true;touch.press=false;tJ.classList.remove('down')};tJ.addEventListener('pointerup',()=>jUp(true));tJ.addEventListener('pointercancel',()=>jUp(false));
-$('tSow').addEventListener('pointerdown',e=>{setSow(!(W&&W.eco&&W.eco.sow));e.preventDefault()});$('tSeed').addEventListener('pointerdown',e=>{seedOpen=!seedOpen;e.preventDefault()});
+$('tSow').addEventListener('pointerdown',e=>{capAction();e.preventDefault()});$('capLoad').onclick=()=>{if(capOpen)loadCap()};
 const isTouch=()=>window.matchMedia('(pointer:coarse)').matches||('ontouchstart' in window);
 function readInput(){
   if(benchDrive)return benchDrive();
@@ -1267,7 +1290,7 @@ function physics(dt,inp){
   if(checkCuts(dt))Phys.setPlanarVel(P.vx,P.vz);
   // Getting going: run with the board in the hand, drop it and jump on (board/mount.js)
   const spNow=Math.hypot(P.vx,P.vz),fwdNow=P.vx*Math.sin(P.h)+P.vz*Math.cos(P.h);
-  const go=mount.step(dt,inp,{grounded:P.grounded,sp:spNow,fwd:fwdNow}),riding=mount.state==='ride';
+  const go=mount.step(dt,inp,{grounded:P.grounded,sp:spNow,fwd:fwdNow,stop:!!W.eco}),riding=mount.state==='ride';
   if(go.still&&P.grounded){const k=Math.exp(-70*dt);P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz)}   // standing: the board is in the hand and slides nowhere
   if(go.event==='step')sfx('land',0.1+0.02*Math.min(5,spNow),1.7);
   else if(go.event==='drop')sfx('jump',0.3,0.8);
@@ -1480,8 +1503,7 @@ function mow(dt){
   const fx=Math.sin(P.h),fz=Math.cos(P.h),HW=curShape.hw,HL=curShape.hl+0.04,R0=Math.hypot(HW,HL);
   let touched=0,cut=0;
   const agl=P.y-P.gy,eco=W.eco;
-  if(eco&&eco.sow){touchedGrass=false;sowing(dt,sp,fx,fz,agl);return false}
-  // on the grass field the board mows a wider strip, so it can be found again when sowing; it gives and costs as much as a normal one
+  // on the grass field the board mows a wider strip, with room for what is sown in it; it gives and costs as much as a normal one
   const wide=eco?1.7:HW,wk=HW/wide;
   if(agl<1.4){
     // riding, the edges reach down into any grass, also low fell grass and on climbs (where the board measures higher
@@ -1518,6 +1540,7 @@ function mow(dt){
     }
   }
   touchedGrass=touched>0;
+  if(eco&&eco.sow)sowing(dt,sp,fx,fz,agl);   // the blades in front, the seeds behind
   // riding on snow throws powder
   if(W.snowAt&&sp>5&&agl<1&&W.snowAt(P.x,P.z))for(let q=0;q<Math.min(6,sp*0.25);q++){const side=Math.random()<0.5?1:-1;spawn(P.x-fx*HL+fz*side*HW,0.15,P.z-fz*HL-fx*side*HW,fz*side*(1+Math.random()*3)-P.vx*0.15,1+Math.random()*2.5,-fx*side*(1+Math.random()*3)-P.vz*0.15,0.92,0.95,1,6)}
   if(cut){W.cutArea+=cut/wk*GCELL*GCELL;addFlow(cut*0.0009);P.boost=Math.min(1,P.boost+0.0025*cut);const k=Math.max(0.93,1-0.0008*cut);P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz);snip(Math.min(0.35,0.06+cut*0.012));cutFlash=Math.max(cutFlash,1);mowLevel=Math.min(1,mowLevel+cut*0.02)}
@@ -1556,12 +1579,12 @@ function renderWorldPick(){renderSeasonPick();
   const w=ws.find(x=>'osm:'+x.id===selWorld),st=w&&w.stats||{};
   // the grass field is for free riding: no races, no tracks
   $('bRace').classList.toggle('hidden',eco);$('bTracks').parentElement.classList.toggle('hidden',eco);$('seasonPick').classList.toggle('hidden',eco);$('bFree').classList.toggle('primary',eco);$('ecoInfo').classList.toggle('hidden',!eco);if(eco)renderEcoInfo();
-  $('worldInfo').textContent=eco?'Bara gräs, så långt du ser. Klipp en remsa, byt till frön och kör tillbaka över den. Ju fler arter som växer tillsammans, desto mer liv, och desto fler arter låser du upp.':selWorld==='lek'?'Gräs och ramper, små som stora, på 900 × 900 m. Ringarna går ett varv över ramperna.':w?('Riktig plats från OpenStreetMap: '+(st.bld||0)+' hus, '+(st.roads||0)+' vägar och stigar, '+((st.hedge||0)+(st.fence||0))+' häckar och staket, '+(st.trees||0)+' träd.'+(w.local?' Finns bara på den här enheten.':'')):'';
+  $('worldInfo').textContent=eco?'Bara gräs, så långt du ser. Få naturen i balans: klipp bort enfalden och så mångfald bakom dig. Stanna för att byta frökapsel i brädan. Ju fler arter som växer tillsammans, desto mer liv, och desto fler arter låser du upp.':selWorld==='lek'?'Gräs och ramper, små som stora, på 900 × 900 m. Ringarna går ett varv över ramperna.':w?('Riktig plats från OpenStreetMap: '+(st.bld||0)+' hus, '+(st.roads||0)+' vägar och stigar, '+((st.hedge||0)+(st.fence||0))+' häckar och staket, '+(st.trees||0)+' träd.'+(w.local?' Finns bara på den här enheten.':'')):'';
 }
 let ecoArm=false;
 function renderEcoInfo(){
   const e=W&&W.eco,s=e?e.stats():null,box=$('ecoInfo');box.innerHTML='';if(!s||!s.plants)return;
-  box.appendChild(mkE('p','help','Ditt fält: '+s.species+' av '+PLANTS.length+' arter, '+s.plants+' växter, '+s.points+' poäng. Livet sprider sig själv på '+s.plots+' av '+s.total+' rutor.'));
+  box.appendChild(mkE('p','help','Ditt fält: '+W.eco.balance().toFixed(1).replace('.',',')+' % i balans, '+s.species+' av '+PLANTS.length+' arter, '+s.plants+' växter, '+s.points+' poäng. Livet sprider sig själv på '+s.plots+' av '+s.total+' rutor.'));
   const b=mkE('button','pill',ecoArm?'Tryck igen: allt blir gräs':'Börja om från gräs');b.onclick=async()=>{if(!ecoArm){ecoArm=true;renderEcoInfo();return}ecoArm=false;W.eco.dirty=false;Eco.forget(store);W.eco.dirty=false;await whileBuilding(buildMeadow);placePlayer();renderEcoInfo()};box.appendChild(b);
 }
 function showBest(){const s=currentKey();const b=bestFor(s);$('best').textContent=b?('Bästa snabbtävling här: '+fmt(b.time)):''}
@@ -1975,7 +1998,7 @@ async function startGame(m,track){
   showOnly(null);hud.classList.remove('hidden');status.classList.remove('hidden');
   touchUI.classList.toggle('hidden',!isTouch());
   $('hTime').classList.toggle('hidden',m!=='race');$('hCp').classList.toggle('hidden',m!=='race');
-  if(m==='race'){state='countdown';cdT=3.0}else{state='free';toast(W.eco?(W.eco.all.length?'Välkommen tillbaka till fältet':'Klipp gräset, byt sedan till frön'):'Fri åkning. Klipp och fäll fritt!',!!W.eco)}
+  if(m==='race'){state='countdown';cdT=3.0}else{state='free';toast(W.eco?(W.eco.all.length?'Välkommen tillbaka till fältet':'Ladda en frökapsel, så sår brädan där den klipper'):'Fri åkning. Klipp och fäll fritt!',!!W.eco)}
   refreshRings();
 }
 function showMenu(){
@@ -2132,7 +2155,7 @@ function frame(t){
     else{big.textContent=String(now);big.style.opacity=1}
   }
   if(playing||state==='done'){
-    {const endP=Perf.mark('physics');physics(dt,state==='done'||bail?NOINPUT:readInput());endP()}if(bail)updateBail(dt);P.simT=(P.simT||0)+dt;
+    {const endP=Perf.mark('physics');physics(dt,state==='done'||bail||capBusy()?NOINPUT:readInput());endP()}if(bail)updateBail(dt);P.simT=(P.simT||0)+dt;
     active=mow(dt);
     if(state==='race'){
       raceT=(performance.now()-raceWall0)/1000;const c=W.route[cpIdx];   // real time, so a slow frame rate gives no advantage
@@ -2186,13 +2209,17 @@ function frame(t){
   W.rings.forEach((m,i)=>{if(i===cpIdx)m.rotation.z+=dt*1.2});
 
   const wantFar=state==='menu';if(wantFar!==farOn){farOn=wantFar;setRange(farOn)}
-  rider.visible=!(view==='fp'&&state!=='menu'&&state!=='garage');
+  rider.visible=!(view==='fp'&&!capBusy()&&state!=='menu'&&state!=='garage');
   if(bail){
     const k=1-Math.exp(-4*dt),bp=bail.pos;camera.position.x+=(bp.x-Math.sin(camH)*6-camera.position.x)*k;camera.position.y+=(bp.y+3-camera.position.y)*k;camera.position.z+=(bp.z-Math.cos(camH)*6-camera.position.z)*k;camera.lookAt(bp.x,bp.y+0.3,bp.z);
   }else if(state==='menu'){
     orbit+=dt*0.05;const rad=Math.max(W.maxX-W.minX,W.maxZ-W.minZ)*0.5;
     camera.position.set(Math.cos(orbit)*rad,rad*0.55,Math.sin(orbit)*rad);camera.lookAt(0,0,0);
     if(fovNow!==55){fovNow=55;camera.fov=55;camera.updateProjectionMatrix()}
+  }else if(state==='free'&&capBusy()){
+    // loading a capsule: a close look at the board in the hand
+    const k=1-Math.exp(-6*dt),rx=fz,rz=-fx,s=CAPCAM;camera.position.x+=(P.x+rx*s[0]+fx*s[2]-camera.position.x)*k;camera.position.y+=(P.gy+s[1]-camera.position.y)*k;camera.position.z+=(P.z+rz*s[0]+fz*s[2]-camera.position.z)*k;
+    camera.lookAt(P.x-fx*0.6,P.gy+0.3,P.z-fz*0.6);camOff=camera.position.y-camY;glideFov(50,dt);
   }else if(state!=='garage'&&view==='fp'){
     camH=P.h;
     const crouchY=-0.12*Math.min(1,sp/30);
@@ -2235,14 +2262,14 @@ function frame(t){
     setText($('speed'),'<b>'+Math.round(sp*3.6)+'</b> km/h');
     setText($('hTime'),'<b>'+fmt(state==='countdown'?0:raceT)+'</b>');
     const m=Math.round(W.cutArea);
-    if(W.eco){const e=W.eco,nx=PLANTS[e.open];setText($('hMow'),'Mångfald <b>'+e.points+'</b>'+(nx?' / '+nx.need:''));setText($('hFell'),'Arter <b>'+e.open+'/'+PLANTS.length+'</b>')}
+    if(W.eco){const e=W.eco,nx=PLANTS[e.open];setText($('hMow'),'Mångfald <b>'+e.points+'</b>'+(nx?' / '+nx.need:''));const bal=e.balance();setText($('hFell'),'Balans <b>'+(bal<10?bal.toFixed(1).replace('.',','):Math.round(bal))+' %</b>')}
     else setText($('hMow'),mode==='free'?('Klippt <b>'+m+' m²</b> ('+Math.floor(100*W.cutArea/Math.max(1,W.totalArea))+' %)'):('Klippt <b>'+m+' m²</b>'));
     if(!W.eco)setText($('hFell'),'Träd <b>'+(W.cut.small+W.cut.big)+'</b>');
     let tier=null;for(const[k,v]of TIERLIST){if(sp>=v){tier=[k,TIERDO[k]];break}}
     if(tier&&tier[0]==='grass'&&!P.grounded)tier=null;
     const cls=tier?(tier[0]==='big'?'chip hot':'chip on'):(touchedGrass&&playing?'chip slow':'chip');
     if(status.className!==cls)status.className=cls;
-    setText(stText,W.eco&&W.eco.sow?(sowMiss>0?'Klipp här först':sowOk>0?'Sår '+PLANTS[W.eco.sel].name.toLowerCase():'Kör över klippt mark för att så'):tier?tier[1]:(touchedGrass&&playing?'För sakta, gräset bromsar':(!P.grounded?'I luften':'Klipper från '+Math.round(TIER.grass*3.6)+' km/h')));
+    setText(stText,canLoad()?(capBusy()?'Frökapsel':isTouch()?'Ladda en frökapsel?':'E: ladda en frökapsel'):W.eco&&W.eco.sow&&sowOk>0?(tier?'Klipper, sår ':'Sår ')+PLANTS[W.eco.sel].name.toLowerCase():tier?tier[1]:(touchedGrass&&playing?'För sakta, gräset bromsar':(!P.grounded?'I luften':'Klipper från '+Math.round(TIER.grass*3.6)+' km/h')));
     drawMinimap(P,W.eco?null:W.route,state==='race'||state==='countdown'?cpIdx:-1);
     $('boostBar').style.transform='scaleX('+P.boost.toFixed(3)+')';$('boostBar').style.opacity=boostEmpty?0.35:1;   // dim: empty, filling up
     const fill=$('spdFill');fill.style.transform='scaleX('+Math.min(1,sp/SPD_MAX).toFixed(3)+')';fill.style.background=tier?TIERCOL[tier[0]]:'var(--muted)';
@@ -2258,7 +2285,7 @@ function frame(t){
   musicFrame((playing||state==='done')&&!muted&&music,sp,flow,!!P.grounded);
   {const s=Math.max(sp,0.1);if(sp>1)W.grass.wake(P.x,P.z,P.vx/s,P.vz/s,(playing||state==='done')&&P.y-P.gy<1.5?clamp((sp-3)/18,0,1)*0.9:0);else W.grass.wake(P.x,P.z,fx,fz,0)}
   if(W.eco){const e=W.eco;e.update(dt,P,state==='free'&&P.y-P.gy<1.3?Math.min(1,sp/8):0);if(playing){flyT-=dt;const pl=e.plotAt(P.x,P.z);if(flyT<=0&&pl>=0&&e.kinds[pl]>2){flyT=2.5/e.kinds[pl]+Math.random();const a=P.h+(Math.random()-0.5)*2,d=6+Math.random()*12,x=P.x+Math.sin(a)*d,z=P.z+Math.cos(a)*d;life.butterfly(x,hAt(x,z)+0.6,z,(Math.random()-0.5)*3,(Math.random()-0.5)*3)}}}
-  seedBar();
+  capFrame(dt);
   life.update(t/1000,renderer.domElement.height);
   if(W.grass)W.grass.update(camera.position,t/1000,SUN_DIR);
   if(import.meta.env.DEV&&window.__hkCam)window.__hkCam(camera,board);
@@ -2275,7 +2302,7 @@ if(/[?&]perf=1/.test(location.search)){Perf.enableGpu(renderer);Perf.showOverlay
 document.addEventListener('visibilitychange',()=>{sfxPause(document.hidden);if(document.hidden&&W&&W.eco)W.eco.save()});
 window.addEventListener('pagehide',()=>{if(W&&W.eco)W.eco.save()});
 // debugging in development mode
-if(import.meta.env.DEV)window.__hk={P,mount,get parts(){return parts},get W(){return W},get state(){return state},keys,Phys,get shape(){return curShape},cfg,renderer,sun,scene,camera,RIDER,Backend,sfxState,get Net(){return Net},get riderModel(){return riderModel},get flow(){return flow},set flow(v){flow=v},life,musicState,board,startBail,get bail(){return bail},get POST(){return POST},unlockBench(){benchLock=false}};
+if(import.meta.env.DEV)window.__hk={P,mount,get parts(){return parts},get W(){return W},get state(){return state},keys,Phys,get shape(){return curShape},cfg,renderer,sun,scene,camera,RIDER,Backend,sfxState,get Net(){return Net},get riderModel(){return riderModel},CAPCAM,get flow(){return flow},set flow(v){flow=v},life,musicState,board,startBail,get bail(){return bail},get POST(){return POST},unlockBench(){benchLock=false}};
 // dev only: benchmark. Builds a saved place from tests/fixtures/<name>.json with fixed settings, renders
 // two fixed views for exact counts, then rides on autopilot along the generated route and records every frame.
 if(import.meta.env.DEV)window.__hkBench=async(name,rideSec=8,steps=480)=>{
