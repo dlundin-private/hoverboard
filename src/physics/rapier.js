@@ -45,7 +45,7 @@ export const physicsReady = () => ready;
 
 const S = {
   world: null, body: null, col: null, shape: null,
-  corners: [], wasGrounded: true, gy: 0, press: 0, airTime: 0, jumpAir: false, spinOk: false, jumpT: 0, hov: 0.16, airUp: new THREE.Vector3(0, 1, 0),
+  corners: [], wasGrounded: true, gy: 0, press: 0, airTime: 0, jumpAir: false, spinOk: false, jumpT: 0, flipOn: false, flipDir: 1, flipAxis: new THREE.Vector3(1, 0, 0), hov: 0.16, airUp: new THREE.Vector3(0, 1, 0),
   normal: new THREE.Vector3(0, 1, 0),
   debris: [], trees: [], cutMap: new Map(),
 };
@@ -227,7 +227,7 @@ export function placeBoard(x, z, h, shape, gy = 0) {
   b.setTranslation({ x: x + nx * HOVER_IDLE, y: gy + ny * HOVER_IDLE + 0.05, z: z + nz * HOVER_IDLE }, true);
   b.setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w }, true);
   b.setLinvel({ x: 0, y: 0, z: 0 }, true); b.setAngvel({ x: 0, y: 0, z: 0 }, true);
-  S.wasGrounded = true; S.gy = gy; S.airTime = S.jumpT = 0; S.hov = TUNE.hoverIdle; S.jumpAir = S.spinOk = false;
+  S.wasGrounded = true; S.gy = gy; S.airTime = S.jumpT = 0; S.hov = TUNE.hoverIdle; S.flipOn = false; S.jumpAir = S.spinOk = false;
 }
 
 /** Sets the board's horizontal velocity (x, z) but keeps the vertical one. */
@@ -384,8 +384,13 @@ export function stepBoard(dt, ctl, out) {
   // so at high speed the turn gets wide. In the air the rider can rotate the board freely (the velocity does not follow).
   const vabs = Math.abs(fs);
   const turn = Math.min(2.6 * ctl.turn * (0.4 + 0.6 * Math.min(1, vabs / 3)), TUNE.aLat * ctl.turn / Math.max(1, vabs)) * (fs < -0.5 ? -1 : 1);
+  // A flip turns around one level axis across the way the board pointed when it began, so it stays clean also
+  // from a sloping or carving take-off. Released, it goes on until the board is nearly upright.
+  const flipping = trick && (!!ctl.flip || (S.flipOn && _up.y <= 0.35));
+  if (flipping && !S.flipOn) { S.flipAxis.set(1, 0, 0).applyQuaternion(_q).setY(0).normalize(); }
+  S.flipOn = flipping;
   let target = -ctl.steer * (grounded || !spin ? turn : 3.2);
-  if (!grounded && sp > 3 && (!spin || !ctl.steer) && _up.y > 0.35) {
+  if (!grounded && !flipping && sp > 3 && (!spin || !ctl.steer) && _up.y > 0.35) {
     // the nose follows the way you are going (tail first after a half spin), gently after a trick
     let e = Math.atan2(_v.x, _v.z) - Math.atan2(_fwd.x, _fwd.z); e = Math.atan2(Math.sin(e), Math.cos(e));
     if (spin && Math.abs(e) > Math.PI / 2) e -= Math.sign(e) * Math.PI;
@@ -402,13 +407,14 @@ export function stepBoard(dt, ctl, out) {
     // In the air: flip input spins the board around its own side axis (front/back flips).
     // Without input the rider levels the board when it is near upright, otherwise it keeps rotating.
     const side = _a.set(1, 0, 0).applyQuaternion(_q);
-    if (ctl.flip && trick) {
-      const ws = _w.dot(side);
-      _w.addScaledVector(side, (ctl.flip * 7.5 - ws) * Math.min(1, 8 * dt));
-    } else if (_up.y <= 0.35) {
-      // a flip that is under way keeps turning (at least 5 rad/s) until the board is nearly upright again
-      const ws = _w.dot(side);
-      if (Math.abs(ws) > 1 && Math.abs(ws) < 5) _w.addScaledVector(side, (Math.sign(ws) * 5 - ws) * Math.min(1, 8 * dt));
+    if (flipping) {
+      if (ctl.flip) S.flipDir = Math.sign(ctl.flip);
+      if (ctl.steer) S.flipAxis.applyAxisAngle(UP, target * dt);   // spin and flip together
+      const ws = _w.dot(S.flipAxis), rate = ctl.flip ? ctl.flip * 7.5 : S.flipDir * Math.max(5, Math.abs(ws));
+      const err = _p.copy(side).cross(S.flipAxis).multiplyScalar(10);
+      if (ctl.steer) err.addScaledVector(UP, target);
+      err.addScaledVector(S.flipAxis, ws + (rate - ws) * Math.min(1, 8 * dt));
+      _w.lerp(err, Math.min(1, 15 * dt)); _w.addScaledVector(S.flipAxis, err.dot(S.flipAxis) - _w.dot(S.flipAxis));
     } else {
       const err = _p.copy(_up).cross(S.airUp);
       const wPerp = _right.copy(_w).addScaledVector(UP, -_w.y);

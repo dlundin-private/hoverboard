@@ -1132,7 +1132,7 @@ const NOINPUT={thr:0,steer:0,boost:false,jump:false,press:false};
 
 // ---------- the player
 const P={x:0,z:0,y:HOVER,vx:0,vz:0,vy:0,h:0,boost:1,grounded:true,steerS:0,accS:0,gy:0,q:new THREE.Quaternion(),landed:0,jumped:false,impact:0};
-let shake=0,camH=0,camSp=0,camAir=0,camSlope=0,camPress=0;
+let shake=0,camH=0,camSp=0,camAir=0,camSlope=0,camPress=0,camLX=0,camLZ=1;
 const calmMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
 // Flow, 0..1: grows with pumping, soft landings, tricks, rings and mowing at speed, fades slowly, and is
 // lost in hard landings, knocks and bails. It drives the music, the life in the wake and a little of the camera;
@@ -1145,7 +1145,7 @@ function placePlayer(){
   Object.assign(P,{x:s.x,z:s.z,y:HOVER,vx:0,vz:0,vy:0,h:(typeof s.h==='number'?s.h:Math.atan2(t.x-s.x,t.z-s.z)),boost:1,grounded:true,steerS:0,accS:0});
   P.gy=hAt(P.x,P.z);P.y=P.gy+HOVER;P.q.setFromAxisAngle(new THREE.Vector3(0,1,0),P.h);
   Phys.placeBoard(P.x,P.z,P.h,curShape,P.gy);safePos={x:P.x,z:P.z,h:P.h};stuckT=0;
-  camH=P.h;camera.position.set(P.x-Math.sin(P.h)*7,P.y+3,P.z-Math.cos(P.h)*7);
+  camH=P.h;camLX=Math.sin(P.h);camLZ=Math.cos(P.h);camera.position.set(P.x-Math.sin(P.h)*7,P.y+3,P.z-Math.cos(P.h)*7);
   trails.forEach(t=>t.hist.length=0);
   flow=0;pressT=0;camSp=camAir=camSlope=camPress=0;life.clear();
 }
@@ -2028,7 +2028,8 @@ function frame(t){
   // lateral acceleration across the board gives the lean (tan φ = a/g), like a snowboard in a carve
   // Lean comes from the carve itself: centripetal acceleration = speed x yaw rate (tan phi = a/g).
   // Bumps and slides do not tilt the board, so it stays level and precise when going straight.
-  {let dh=P.h-lastV.h;dh=Math.atan2(Math.sin(dh),Math.cos(dh));const yaw=(playing||state==='done')&&dt>0?dh/dt:0;lastV.h=P.h;
+  {let dh=P.h-lastV.h;dh=Math.atan2(Math.sin(dh),Math.cos(dh));const over=P.q.x*P.q.x+P.q.z*P.q.z>0.25;   // upside down in a flip the nose points back: that is no turn
+    const yaw=(playing||state==='done')&&dt>0&&!over?dh/dt:0;lastV.h=P.h;
     latA+=(clamp(yaw,-4,4)-latA)*Math.min(1,6*dt);}
   const fwdSp=P.vx*fx+P.vz*fz,leanT=P.grounded&&sp>3?clamp(Math.atan(-fwdSp*latA/9.81),-0.95,0.95):0;leanS+=(leanT-leanS)*Math.min(1,7*dt);
   // the board follows the rider's weight: nose dips a little on throttle, rises when braking
@@ -2095,7 +2096,8 @@ function frame(t){
     camera.position.x+=(tx-camera.position.x)*k;camera.position.y+=(ty-camera.position.y)*k;camera.position.z+=(tz-camera.position.z)*k;
     shake*=Math.exp(-6*dt);
     camera.position.x+=(Math.random()-0.5)*shake;camera.position.y+=(Math.random()-0.5)*shake;
-    camera.lookAt(P.x+fx*4,P.y+0.9+camSlope*2.5-camAir*0.3,P.z+fz*4);if(!calmMotion.matches)camera.rotateZ(leanS*0.1);
+    {const ax=!P.grounded&&sp>3?P.vx/sp:fx,az=!P.grounded&&sp>3?P.vz/sp:fz;camLX+=(ax-camLX)*e(9);camLZ+=(az-camLZ)*e(9)}   // in the air look along the flight, not along the spinning board
+    camera.lookAt(P.x+camLX*4,P.y+0.9+camSlope*2.5-camAir*0.3,P.z+camLZ*4);if(!calmMotion.matches)camera.rotateZ(leanS*0.1);
     const fov=Math.min(94,59+camSp*0.85+flow*3+(P.bst?7:0));if(Math.abs(fov-fovNow)>0.2){fovNow=fov;camera.fov=fov;camera.updateProjectionMatrix()}
   }
 

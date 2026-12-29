@@ -132,7 +132,7 @@ export function createRider(mats) {
     // when kicking, the hips move out over the toe edge so the push foot can reach the ground beside the board
     // while running the hips face the nose (a quarter turn) over the standing foot
     const mix = (a, b) => a + (b - a) * kw;
-    hips.position.set(mix(S.shift * 0.26, 0.02), 0.97 - c * 0.36, mix(toe * 0.18 - heel * 0.26, 0.04));
+    hips.position.set(mix(S.shift * 0.26, 0.02), 0.97 - c * 0.36, mix(toe * 0.18 - heel * 0.26, 0.2));   // kicking: out over the edge on the push foot's side
     hips.rotation.set(mix(0.05 + c * 0.15, 0.12), mix(S.shift * 0.12 + S.twist * 0.25, Math.PI / 2), 0);
     // back bends forward with the crouch; chest counter-rotates against the hips
     // running: a straight back leaning a little into the push, head up and looking straight ahead
@@ -146,6 +146,7 @@ export function createRider(mats) {
     // stance feet; while running the front foot stands under the body and the back foot runs beside the board
     fL.set(mix(FOOT_X, 0.04), DECK_Y, mix(0.02, -0.06));
     fR.set(-FOOT_X, DECK_Y, 0.02);
+    let drop = 0;
     if (kicking) {
       const p = st.kick, G = st.groundY, OUT = st.hw + 0.04, UPY = DECK_Y + 0.4;
       if (p < kPrev) kRun = true;                        // phase wrapped: a following stride starts from the air
@@ -156,21 +157,23 @@ export function createRider(mats) {
         fR.set(ax + (0.3 - ax) * u, ay + (G - ay) * u + Math.sin(u * Math.PI) * 0.06, az + (OUT - az) * u);
       } else if (p < 0.62) {                             // planted, driving hard: the board runs away from the foot, faster and faster
         const u = (p - 0.2) / 0.42, e = u * u * (3 - 2 * u) * 0.6 + u * 0.4;
-        fR.set(0.3 - e * 0.9, G, OUT);
+        fR.set(0.3 - e * 0.68, G, OUT);
       } else {                                           // knee up and swing forward, like a running stride
         const u = smooth((p - 0.62) / 0.38);
-        fR.set(-0.6 + u * 0.68, G + (UPY - G) * u + Math.sin(u * Math.PI) * 0.15, OUT + (0.16 - OUT) * u);
+        fR.set(-0.38 + u * 0.46, G + (UPY - G) * u + Math.sin(u * Math.PI) * 0.15, OUT + (0.16 - OUT) * u);
       }
       kFoot.copy(fR);
       // the standing knee bends as far as it takes for the push foot to really reach the ground
       const th = hips.rotation.y, jx = hips.position.x - 0.11 * Math.cos(th), jz = hips.position.z + 0.11 * Math.sin(th);
       const reach = fR.y + 0.06 + Math.sqrt(Math.max(0.04, 0.87 * 0.87 - (fR.x - jx) ** 2 - (fR.z - jz) ** 2));
-      if (reach < hips.position.y) hips.position.y = reach;
+      drop = Math.max(0, hips.position.y - Math.max(0.6, reach));
     } else {
       kPrev = -1; kRun = false;
       // up to speed: the back foot steps onto the deck as the body turns into the stance
       if (kw > 0.01) fR.set(-FOOT_X + (kFoot.x + FOOT_X) * kw, DECK_Y + (kFoot.y - DECK_Y) * kw + Math.sin(kw * Math.PI) * 0.08, 0.02 + (kFoot.z - 0.02) * kw);
     }
+    // the hips sink and rise smoothly for the push, never in a jerk (that looked like a little hop)
+    S.drop = (S.drop || 0) + (drop - (S.drop || 0)) * Math.min(1, 11 * dt); hips.position.y -= S.drop;
     solveLeg(legL, fL, 0); solveLeg(legR, fR, 0);
 
     // arms: out for balance, lagging behind the body; in a deep carve the inner hand reaches for the ground
