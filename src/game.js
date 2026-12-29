@@ -44,10 +44,11 @@ const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},se
 
 // ---------- renderer
 const canvas=$('c');
-const renderer=new THREE.WebGLRenderer({canvas,antialias:window.devicePixelRatio<2,powerPreference:'high-performance'});
-// phones render fewer pixels: start at 1.25, at most 1.5 (the adaptive quality raises it when there is room), at least 0.9
+const renderer=new THREE.WebGLRenderer({canvas,antialias:window.matchMedia('(pointer:coarse)').matches||window.devicePixelRatio<2,powerPreference:'high-performance'});
+// phones render fewer pixels: start at 1.5, at most 2 (the adaptive quality raises it when there is room), at least 1.1,
+// and smooth edges in hardware, which is cheap on phone GPUs
 const IS_PHONE=window.matchMedia('(pointer:coarse)').matches;
-const PR_CAP=Math.min(window.devicePixelRatio||1,IS_PHONE?1.5:2),PR_FLOOR=Math.min(window.devicePixelRatio||1,IS_PHONE?0.9:1);let prNow=IS_PHONE?Math.min(PR_CAP,1.25):PR_CAP;
+const PR_CAP=Math.min(window.devicePixelRatio||1,2),PR_FLOOR=Math.min(window.devicePixelRatio||1,IS_PHONE?1.1:1);let prNow=IS_PHONE?Math.min(PR_CAP,1.5):PR_CAP;
 renderer.setPixelRatio(prNow);
 // color management, filmic tone mapping and soft shadows
 renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;
@@ -89,7 +90,7 @@ scene.add(new THREE.HemisphereLight(0xc6dcf2,0x4a5a30,1.1));
 const sun=new THREE.DirectionalLight(0xffe4bc,3.7);sun.castShadow=true;
 // 80 x 80 m around the player: 2.6 cm per texel on a computer and 5 cm on a phone, fine enough for legs and arms
 const SHADOW_R=40,SHADOW_PX=window.matchMedia('(pointer:coarse)').matches?[1024,1536]:[1536,3072];   // pixels at shadow level 1 and 2
-{const SH=SHADOW_PX[1];sun.shadow.mapSize.set(SH,SH);const sc=sun.shadow.camera;sc.left=-SHADOW_R;sc.right=SHADOW_R;sc.top=SHADOW_R;sc.bottom=-SHADOW_R;sc.near=1;sc.far=400;sun.shadow.bias=-0.0001;sun.shadow.normalBias=0.025}
+{const SH=SHADOW_PX[IS_PHONE?0:1];sun.shadow.mapSize.set(SH,SH);const sc=sun.shadow.camera;sc.left=-SHADOW_R;sc.right=SHADOW_R;sc.top=SHADOW_R;sc.bottom=-SHADOW_R;sc.near=1;sc.far=400;sun.shadow.bias=-0.0001;sun.shadow.normalBias=0.025}
 scene.add(sun,sun.target);
 // the shadow follows the player; move in whole texels so the edges do not shimmer
 // The shadow map follows the player, but only in whole texels as seen from the sun; otherwise every shadow edge crawls.
@@ -98,7 +99,7 @@ function placeSun(x,y,z){const t=2*SHADOW_R/sun.shadow.mapSize.x,p=_sp.set(x,y,z
   sun.target.position.copy(p);sun.position.copy(p).addScaledVector(SUN_DIR,180)}
 placeSun(0,0,0);
 // shadow quality is lowered and raised by the adaptive quality: 1 or 2, see SHADOW_PX; 0 = off
-const SHADOW_MAX=2;let shadowLvl=SHADOW_MAX;
+const SHADOW_MAX=2;let shadowLvl=IS_PHONE?1:SHADOW_MAX;   // phones start low and go up when there is room
 function setShadowLvl(l){shadowLvl=l;sun.castShadow=l>0;if(l>0){const n=SHADOW_PX[l-1];if(sun.shadow.mapSize.x!==n){sun.shadow.mapSize.set(n,n);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null}}}}
 
 // ---------- constants
@@ -481,7 +482,7 @@ async function buildMeadow(){
   const g=w.grass;for(let j=-16;j<=60;j++)for(let i=-14;i<=14;i++){const k=g.idx(i*GCELL,j*GCELL);if(Math.abs(i)<9+3*Math.sin(j*0.2))g.data[k*4]=11}
   g.tex.clearUpdateRanges();g.tex.needsUpdate=true;
   w.eco=new Eco({parent:world,b:w,grass:g,hAt,mats:{leaf:M.leaf,trunk:M.trunk,birch:M.birch},phone:IS_PHONE,store,addTree:ecoTree,on:ecoEvent,paint:mapPaint});
-  w.eco.load();
+  w.eco.load();g.softEdges(0.62);
   try{if(renderer.compileAsync)await renderer.compileAsync(scene,camera)}catch(e){}
   return w;
 }
@@ -513,13 +514,13 @@ function sowing(dt,sp,fx,fz,agl){
 // capsule into the board, and only then the choice comes up. The board always mows; E or the button turns
 // sowing behind it on and off.
 const CAP_IN=0.45;                                   // seconds for a capsule to click into place
-let capOpen=false,capPick=0,capNew=-1,capT=1,capBtnV='';
+let capOpen=false,capPick=0,capNew=-1,capT=1,capBtnV='',capStop=0;   // capStop: seconds left of braking on its own, to load a capsule
 const canLoad=()=>!!(W&&W.eco)&&state==='free'&&!bail&&mount.state==='hold'&&Math.hypot(P.vx,P.vz)<0.8;
 const capBusy=()=>capOpen||capT<1;
 function setSow(on){W.eco.sow=on;sfx('ui',0.5,on?1.15:0.9);toast(on?'Sådd på: '+PLANTS[W.eco.sel].name.toLowerCase():'Sådd av')}
 function capAction(){
   if(!W||!W.eco||state!=='free'||bail||capT<1)return;
-  if(capOpen)loadCap();else if(canLoad())openCap();else if(W.eco.sel<0)toast('Stanna för att ladda en frökapsel');else setSow(!W.eco.sow);
+  if(capOpen)loadCap();else if(canLoad())openCap();else if(W.eco.sel<0){if(isTouch())capStop=6;else toast('Stanna för att ladda en frökapsel')}else setSow(!W.eco.sow);
 }
 function openCap(){capOpen=true;capPick=capNew>=0?capNew:Math.max(0,W.eco.sel);capNew=-1;sfx('plank',0.35,1.5);renderCap()}
 function closeCap(){if(!capOpen)return;capOpen=false;$('capsules').classList.add('hidden')}
@@ -540,14 +541,15 @@ const capMesh=new THREE.Mesh(new THREE.CapsuleGeometry(0.075,0.2,4,10).rotateX(M
 const CAPCAM=[-3.1,1.3,0];   // camera while loading: right, up, forward of the rider (m)
 function capFrame(dt){
   const e=W.eco;capSlot.visible=!!e;
+  if(capStop>0){capStop-=dt;if(!e||state!=='free'||bail||keys.KeyW||keys.ArrowUp||(touch.id!==null&&touch.y<-0.3))capStop=0;else if(canLoad()){capStop=0;openCap()}}
   if(e){
     if(capOpen&&(!canLoad()||keys.KeyW||keys.ArrowUp||keys.Space||(touch.id!==null&&touch.y<-0.3)))closeCap();   // riding off is always possible
     if(capT<1){capT=Math.min(1,capT+dt/CAP_IN);if(capT>=1){sfx('snap',0.45,1.6);sfx('ring',0.3,1.3);cutFlash=1.2}}
     const empty=e.sel<0;capMesh.visible=!empty&&!capOpen;const k=1-capT;capMesh.position.y=-0.03-0.7*k*k;
     if(!empty&&capT>=1){capMesh.material.color.set(PLANTS[e.sel].col);capMesh.material.emissive.set(PLANTS[e.sel].col)}
   }else closeCap();
-  const show=!!e&&state==='free'&&!capBusy()&&(canLoad()||e.sel>=0),v=show?(canLoad()?'Ladda':e.sow?'Sådd på':'Sådd av')+(e.sel>=0?PLANTS[e.sel].col:''):'';
-  if(v!==capBtnV){capBtnV=v;const b=$('tSow');b.classList.toggle('hidden',!show);if(show){b.textContent=v.split('#')[0];b.classList.toggle('down',!canLoad()&&e.sow);b.style.borderColor=e.sel>=0?PLANTS[e.sel].col:''}}
+  const show=!!e&&state==='free'&&!capBusy(),v=show?(canLoad()||e.sel<0?'Välj frö':e.sow?'Sådd på':'Sådd av')+(e.sel>=0?PLANTS[e.sel].col:''):'';
+  if(v!==capBtnV){capBtnV=v;const b=$('tSow');b.classList.toggle('hidden',!show);if(show){b.textContent=v.split('#')[0];b.classList.toggle('down',!canLoad()&&e.sow&&e.sel>=0);b.classList.toggle('call',e.sel<0);b.style.borderColor=e.sel>=0?PLANTS[e.sel].col:''}}
 }
 
 // ---------- generated block
@@ -1266,6 +1268,7 @@ function readInput(){
   if(keys.KeyA||keys.ArrowLeft)steer-=1;if(keys.KeyD||keys.ArrowRight)steer+=1;
   if(touch.id!==null){const dz=v=>Math.abs(v)<0.12?0:v;thr+=-dz(touch.y)*1.15;steer+=dz(touch.x)}
   const j=jumpQ;jumpQ=false;
+  if(capStop>0)return{thr:-1,steer:clamp(steer,-1,1),boost:false,jump:false,press:false};
   return{thr:clamp(thr,-1,1),steer:clamp(steer,-1,1),boost:!!(keys.ShiftLeft||keys.ShiftRight||touch.boost),jump:j,press:!!(keys.Space||touch.press)};
 }
 const NOINPUT={thr:0,steer:0,boost:false,jump:false,press:false};
@@ -1528,7 +1531,7 @@ function mow(dt){
     // riding, the edges reach down into any grass, also low fell grass and on climbs (where the board measures higher
     // over the ground); in a real jump only what reaches up to the board is cut
     const riding=P.grounded||(!P.trickAir&&agl<1);
-    const laser=cfg.edge==='laser',res=W.grass.cut(P.x,P.z,fx,fz,HW,HL,riding?0.12:Math.max(0.12,agl-0.1),0.07,active,laser,18);
+    const laser=cfg.edge==='laser',res=W.grass.cut(P.x,P.z,fx,fz,HW,HL,riding?0.12:Math.max(0.12,agl-0.1),0.07,active,laser&&!eco,18);
     touched=res.touched;cut=res.cut;if(eco&&res.cut)eco.dirty=true;
     // the blades do not tell what was sown from what was not
     if(eco&&active&&(riding||agl<0.9))eco.cutPlants(P.x,P.z,fx,fz,HW,HL,sp>=TIER.bush,(q,pl)=>{
@@ -1585,6 +1588,8 @@ const ok=v=>typeof v==='number'&&isFinite(v)&&v>0;
 const BEST_KEY='hk-best2:',RUNS_KEY='hk-runs2';
 function bestFor(seed){try{return JSON.parse(store.get(BEST_KEY+seed)||'null')}catch(e){return null}}
 let selWorld=store.get('hk-world')||'falt';
+// Players from before the grass field have an older place saved: show the field once, then their choice counts again.
+if(!store.get('hk-falt')){store.set('hk-falt','1');selWorld='falt';store.set('hk-world','falt')}
 const genKey=()=>(($('seed').value||'').trim().toLowerCase()||'mitt kvarter');
 function currentKey(){if(selWorld==='falt')return 'falt';if(selWorld==='lek')return 'lekplats';if(selWorld!=='gen'&&allWorlds().some(w=>'osm:'+w.id===selWorld))return selWorld;return genKey()}
 function worldName(key){if(key==='falt')return 'Gräsfältet';if(key==='lekplats')return 'Lekplats';if(key&&key.startsWith('osm:')){const w=allWorlds().find(x=>'osm:'+x.id===key);return w?w.name:'Riktig plats'}return(($('seed').value||'').trim()||'Mitt kvarter')}
@@ -2020,7 +2025,7 @@ async function startGame(m,track){
   showOnly(null);hud.classList.remove('hidden');status.classList.remove('hidden');
   touchUI.classList.toggle('hidden',!isTouch());
   $('hTime').classList.toggle('hidden',m!=='race');$('hCp').classList.toggle('hidden',m!=='race');
-  if(m==='race'){state='countdown';cdT=3.0}else{state='free';toast(W.eco?(W.eco.all.length?'Välkommen tillbaka till fältet':'Ladda en frökapsel, så sår brädan där den klipper'):'Fri åkning. Klipp och fäll fritt!',!!W.eco)}
+  if(m==='race'){state='countdown';cdT=3.0}else{state='free';toast(W.eco?(W.eco.all.length?'Välkommen tillbaka till fältet':isTouch()?'Tryck på Välj frö, så sår brädan där den klipper':'Ladda en frökapsel, så sår brädan där den klipper'):'Fri åkning. Klipp och fäll fritt!',!!W.eco)}
   refreshRings();
 }
 function showMenu(){
@@ -2291,7 +2296,7 @@ function frame(t){
     if(tier&&tier[0]==='grass'&&!P.grounded)tier=null;
     const cls=tier?(tier[0]==='big'?'chip hot':'chip on'):(touchedGrass&&playing?'chip slow':'chip');
     if(status.className!==cls)status.className=cls;
-    setText(stText,canLoad()?(capBusy()?'Frökapsel':isTouch()?'Ladda en frökapsel?':'E: ladda en frökapsel'):W.eco&&W.eco.sow&&sowOk>0?(tier?'Klipper, sår ':'Sår ')+PLANTS[W.eco.sel].name.toLowerCase():tier?tier[1]:(touchedGrass&&playing?'För sakta, gräset bromsar':(!P.grounded?'I luften':'Klipper från '+Math.round(TIER.grass*3.6)+' km/h')));
+    setText(stText,canLoad()?(capBusy()?'Frökapsel':isTouch()?'Tryck på Välj frö':'E: ladda en frökapsel'):W.eco&&W.eco.sow&&sowOk>0?(tier?'Klipper, sår ':'Sår ')+PLANTS[W.eco.sel].name.toLowerCase():tier?tier[1]:(touchedGrass&&playing?'För sakta, gräset bromsar':(!P.grounded?'I luften':'Klipper från '+Math.round(TIER.grass*3.6)+' km/h')));
     drawMinimap(P,W.eco?null:W.route,state==='race'||state==='countdown'?cpIdx:-1);
     $('boostBar').style.transform='scaleX('+P.boost.toFixed(3)+')';$('boostBar').style.opacity=boostEmpty?0.35:1;   // dim: empty, filling up
     const fill=$('spdFill');fill.style.transform='scaleX('+Math.min(1,sp/SPD_MAX).toFixed(3)+')';fill.style.background=tier?TIERCOL[tier[0]]:'var(--muted)';
@@ -2310,8 +2315,8 @@ function frame(t){
   capFrame(dt);
   life.update(t/1000,renderer.domElement.height);
   {const c=mount.D>0.6&&!bail?Math.max(0.03,P.y-P.gy-0.12):9;W.grass.under(P.x,P.z,fx,fz,curShape.hw+0.12,curShape.hl+0.12,c);if(W.eco)W.eco.u.uB.value.w=c}
-  if(W.grass)W.grass.update(camera.position,t/1000,SUN_DIR);
   if(import.meta.env.DEV&&window.__hkCam)window.__hkCam(camera,board);
+  if(W.grass)W.grass.update(camera,t/1000,SUN_DIR);
   sky.position.copy(camera.position);
   if(state==='menu'||state==='garage')placeSun(state==='garage'?P.x:0,0,state==='garage'?P.z:0);else placeSun(P.x+Math.sin(P.h)*22,P.gy,P.z+Math.cos(P.h)*22);
   if(riderModel){riderModel.update(runPose);gripBoard()}
@@ -2336,7 +2341,7 @@ if(import.meta.env.DEV)window.__hkBench=async(name,rideSec=8,steps=480)=>{
   const t0=performance.now();await whileBuilding(()=>buildWorldFromData(d,'bench:'+name));await new Promise(r=>setTimeout(r,50));if(po)po.disconnect();const buildBlockMs=Math.round(Math.max(0,...lt));if(grassQ!==2)setGrassQ(2);placePlayer();const buildMs=performance.now()-t0;
   setRoute(W.genRoute,W.genStart);placePlayer();mode='free';state='free';showOnly(null);hud.classList.remove('hidden');
   const views={};
-  const shot=(nm,set)=>{set(camera);W.grass&&W.grass.update(camera.position,1,SUN_DIR);sky.position.copy(camera.position);renderer.info.autoReset=false;renderer.info.reset();
+  const shot=(nm,set)=>{set(camera);W.grass&&W.grass.update(camera,1,SUN_DIR);sky.position.copy(camera.position);renderer.info.autoReset=false;renderer.info.reset();
     const t1=performance.now();renderer.render(scene,camera);const ms=performance.now()-t1;views[nm]={calls:renderer.info.render.calls,tris:renderer.info.render.triangles,ms:Math.round(ms*10)/10}};
   lodTick(true);board.position.set(P.x,P.y,P.z);board.quaternion.copy(P.q);rider.visible=true;board.visible=true;   // the player is in view, as when riding
   const s0=W.genStart,n0=W.route[0]||{x:s0.x+1,z:s0.z},a0=Math.atan2(n0.x-s0.x,n0.z-s0.z),y0=hAt(s0.x,s0.z);
@@ -2369,7 +2374,7 @@ if(import.meta.env.DEV)window.__hkTour=async(q,half=450)=>{
     trees:cam=>{const t=W.trees[Math.floor(W.trees.length/2)]||{x:0,z:0},y=hAt(t.x,t.z);cam.position.set(t.x+24,y+5,t.z+24);cam.lookAt(t.x,y+3,t.z);placeSun(t.x,y,t.z)},
   };
   window.__hkView=name=>{camera.fov=60;camera.near=0.5;camera.far=1600;scene.fog.near=600;scene.fog.far=1500;camera.updateProjectionMatrix();views[name](camera);
-    W.grass&&W.grass.update(camera.position,1,SUN_DIR);sky.position.copy(camera.position);renderer.render(scene,camera);window.__hkCam=c=>{views[name](c);W.grass&&W.grass.update(c.position,1,SUN_DIR)}};
+    W.grass&&W.grass.update(camera,1,SUN_DIR);sky.position.copy(camera.position);renderer.render(scene,camera);window.__hkCam=c=>{views[name](c);W.grass&&W.grass.update(c,1,SUN_DIR)}};
   return{q,place:h.name.slice(0,80),lat:+h.lat.toFixed(3),zone:W.terrain?.zone??TER?.zone,treeline:Math.round(TER?.treeline??0),base:Math.round(TER?.base??0),relief:Math.round(hi-lo),
     trees:W.trees.length,species:sp,houses:W.obs.filter(o=>o.t==='p').length,streets:(W.mapStreets||[]).length,grassM2:Math.round(W.totalArea)};
 };

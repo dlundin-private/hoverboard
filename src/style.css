@@ -103,12 +103,12 @@ input{display:block;width:100%;margin-top:6px;font:inherit;font-size:17px;paddin
 #stickKnob{position:absolute;width:54px;height:54px;border-radius:50%;background:rgba(255,255,255,.85);transform:translate(-50%,-50%);pointer-events:none;opacity:0}
 #tHint{position:absolute;left:22px;bottom:calc(env(safe-area-inset-bottom,0px) + 30px);font-size:13px;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.6);pointer-events:none}
 .tbtn{position:absolute;pointer-events:auto;touch-action:none;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:14px;
-  background:rgba(255,255,255,.22);border:2px solid rgba(255,255,255,.65);color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.5);
-  -webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+  background:rgba(255,255,255,.22);border:2px solid rgba(255,255,255,.65);color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.5)}
 .tbtn.down{background:rgba(255,106,26,.75)}
 #tBoost{width:86px;height:86px;right:22px;bottom:calc(env(safe-area-inset-bottom,0px) + 34px)}
 #tJump{width:70px;height:70px;right:118px;bottom:calc(env(safe-area-inset-bottom,0px) + 22px)}
-#tSow{width:66px;height:66px;right:32px;bottom:calc(env(safe-area-inset-bottom,0px) + 136px)}
+#tSow.call{background:var(--accent);border-color:#fff}
+#tSow{width:74px;height:74px;line-height:1.1;right:28px;bottom:calc(env(safe-area-inset-bottom,0px) + 136px)}
 /* choosing a seed capsule: only when standing still with the board in the hand */
 #capsules{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 24px);z-index:4;display:flex;flex-direction:column;align-items:center;gap:10px;
   width:max-content;max-width:calc(100% - 24px);padding:14px 18px;border-radius:18px;background:var(--panel)}
@@ -163,6 +163,8 @@ input[type=file]{font-size:14px;padding:8px}
 #editor .edBar .btn{flex:0 1 auto;min-width:auto;padding:10px 14px}
 #editor .edBar .btn:disabled{opacity:.45}
 #toast{z-index:30}
+/* blur over a moving 3D picture is redone every frame: too expensive for phones */
+@media (pointer:coarse){.chip,.rb{-webkit-backdrop-filter:none;backdrop-filter:none}}
 /* phones (narrow screens): one tidy top area without overlaps.
    Row 1: stats left (may wrap), speed and the three buttons right. Below: the cutting-speed bar on the
    left and the minimap on the right, next to each other; messages further down. */

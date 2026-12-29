@@ -9,23 +9,28 @@
 // the vertex shader on a grid that follows the camera (a dense near layer and a
 // sparser mid layer); each blade reads its height from the mask. Mowing only
 // writes into the mask, so cut strips are crisp and persistent.
+// The grid is divided into tiles of TILE x TILE blades; each frame only tiles inside the view are drawn, nearest first.
 import * as THREE from 'three';
 
 export const CELL = 0.5;
 export const MAX_H = 1.6;
 const TAU = Math.PI * 2;
+const TILE = 10;
+const EDGE = 23, RAMP = 24;   // mask value that separates mown from grass; how much it rises per cell outside a soft edge
+const _fr = new THREE.Frustum(), _pm = new THREE.Matrix4(), _box = new THREE.Box3();
 
 // One blade: three tapering segments, x = across (-0.5..0.5), y = along (0..1).
 function bladeGeometry(segs) {
-  const pos = [];
+  // indexed: the blade shader is heavy, so no corner is computed twice (9 vertices instead of 21 for a near blade)
+  const pos = [], idx = [];
   const w = (t) => 1 - t * 0.85;
   for (let s = 0; s < segs; s++) {
-    const t0 = s / segs, t1 = (s + 1) / segs;
-    if (s === segs - 1) { pos.push(-w(t0) / 2, t0, 0, w(t0) / 2, t0, 0, 0, 1, 0); continue; }
-    pos.push(-w(t0) / 2, t0, 0, w(t0) / 2, t0, 0, w(t1) / 2, t1, 0);
-    pos.push(-w(t0) / 2, t0, 0, w(t1) / 2, t1, 0, -w(t1) / 2, t1, 0);
+    const t = s / segs, a = s * 2;
+    pos.push(-w(t) / 2, t, 0, w(t) / 2, t, 0);
+    if (s === segs - 1) idx.push(a, a + 1, a + 2); else idx.push(a, a + 1, a + 3, a, a + 3, a + 2);
   }
-  const g = new THREE.InstancedBufferGeometry();
+  pos.push(0, 1, 0);
+  const g = new THREE.InstancedBufferGeometry(); g.setIndex(idx);
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 2 ? 1 : 0)), 3));
   return g;
@@ -34,7 +39,8 @@ function bladeGeometry(segs) {
 const COMMON_GLSL = /* glsl */ `
 uniform sampler2D uMask; uniform vec4 uMaskB;      // minX, minZ, 1/width_m, 1/depth_m
 uniform sampler2D uTer; uniform vec4 uTerB; uniform vec2 uTerN; uniform float uHasTer;
-uniform vec3 uCam; uniform float uTime; uniform float uN; uniform float uSp;
+attribute vec2 aTile;                                // first cell of the tile this blade is in
+uniform vec3 uCam; uniform float uTall; uniform float uTime; uniform float uN; uniform float uSp;
 uniform float uR0; uniform float uR1; uniform float uWidth; uniform vec3 uSun; uniform float uDry;
 uniform vec4 uBoard; uniform vec3 uBoardS;   // the board: x,z and direction; half width, half length, height of its underside
 uniform vec4 uWake; uniform float uWakeA; uniform vec4 uGust;   // wake: board x,z and direction, strength; gust: x,z, radius, strength
@@ -60,13 +66,15 @@ function bladeMaterial(uniforms, kind) {
       .replace('#include <common>', '#include <common>\n' + COMMON_GLSL)
       .replace('#include <beginnormal_vertex>', `
         // blade placement on a camera-following grid
-        float fi=float(gl_InstanceID); float ix=mod(fi,uN), iz=floor(fi/uN);
+        int inTile=gl_InstanceID%${TILE * TILE}; float ix=aTile.x+float(inTile%${TILE}), iz=aTile.y+float(inTile/${TILE});
         vec2 cell0=floor(uCam.xz/uSp)-floor(uN*0.5);
         vec2 cid=cell0+vec2(ix,iz);
         vec2 bp=(cid+vec2(gh(cid),gh(cid+17.3)))*uSp;
         float dist=length(bp-uCam.xz);
         vec2 muv=(bp-uMaskB.xy)*uMaskB.zw;
         vec4 m=texture2D(uMask,muv);
+        // soft edges (see softEdges): beside a cut the mask rises slowly, but the grass there stands at full height
+        if(uTall>0.0) m.r=max(m.r,mix(m.r,uTall,smoothstep(0.09,0.13,m.r)*(1.0-smoothstep(0.24,0.34,m.r))));
         float inside=step(0.0,muv.x)*step(muv.x,1.0)*step(0.0,muv.y)*step(muv.y,1.0);
         // variation: clumps (about 4 m), tufts (about 1 m) and the odd low patch, so the field is not uniform
         float clump=vnoise(bp*0.26), tuft=vnoise(bp*0.95+3.7), patchy=vnoise(bp*0.06+11.0);
@@ -158,6 +166,7 @@ export class GrassField {
    * b: {minX, maxX, minZ, maxZ}; ter: terrain {x0,z0,s,nx,nz,heights} or null; seed: random seed.
    */
   constructor(b, ter, rnd) {
+    this.soft = false;   // see softEdges
     this.x0 = b.minX - 4; this.z0 = b.minZ - 4;
     this.w = Math.ceil((b.maxX - b.minX + 8) / CELL); this.h = Math.ceil((b.maxZ - b.minZ + 8) / CELL);
     this.data = new Uint8Array(this.w * this.h * 4);
@@ -174,7 +183,7 @@ export class GrassField {
       uMask: { value: this.tex }, uMaskB: { value: new THREE.Vector4(this.x0, this.z0, 1 / (this.w * CELL), 1 / (this.h * CELL)) },
       uTer: { value: terTex }, uTerB: { value: new THREE.Vector4(ter ? ter.x0 : 0, ter ? ter.z0 : 0, ter ? ter.s : 1, 0) },
       uTerN: { value: new THREE.Vector2(ter ? ter.nx : 1, ter ? ter.nz : 1) }, uHasTer: { value: ter ? 1 : 0 },
-      uCam: { value: new THREE.Vector3() }, uTime: { value: 0 }, uSun: { value: new THREE.Vector3(0, 1, 0) }, uDry: { value: 0 },
+      uCam: { value: new THREE.Vector3() }, uTime: { value: 0 }, uTall: { value: 0 }, uSun: { value: new THREE.Vector3(0, 1, 0) }, uDry: { value: 0 },
       uWake: { value: new THREE.Vector4(0, 0, 0, 1) }, uWakeA: { value: 0 }, uBoard: { value: new THREE.Vector4(0, 0, 0, 1) }, uBoardS: { value: new THREE.Vector3(0, 0, 9) }, uGust: { value: new THREE.Vector4(0, 0, 0, 0) },
     };
     this.gustT = 9; this.gustA = 0; this.lastT = 0;
@@ -235,9 +244,17 @@ export class GrassField {
     const dirB = Math.round(((Math.atan2(fx, fz) + TAU) % TAU) / TAU * 255);
     let cut = 0, touched = 0; const pts = [];
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const k = (j * this.w + i) * 4; if (this.data[k] <= minB) continue;
+      const k = (j * this.w + i) * 4; if (this.data[k] <= (this.soft ? cutB : minB)) continue;
       const cx = this.x0 + (i + 0.5) * CELL - x, cz = this.z0 + (j + 0.5) * CELL - z;
       const al = cx * fx + cz * fz, ac = cx * fz - cz * fx;
+      if (this.soft && active) {
+        // the mask becomes a distance to the edge of the cut, so the filtered texture draws a straight line at any angle
+        const d = Math.max(Math.abs(al) - hl, Math.abs(ac) - hw), old = this.data[k]; if (d > CELL * 1.5) continue;
+        const v = Math.max(cutB, Math.round(EDGE + d / CELL * RAMP)); if (v >= old) continue;
+        if (d <= 0) { touched++; if (old > EDGE) { cut++; this.cutCells++; if (pts.length < maxPts) pts.push(cx + x, cz + z, ac >= 0 ? 1 : -1, MAX_H * 0.6); } }
+        this.data[k] = v; if (old > EDGE) this.data[k + 1] = dirB; if (d <= 0) this.data[k + 2] = burn ? 255 : 0;
+        this.mark(i, j); continue;
+      }
       if (Math.abs(al) > hl || Math.abs(ac) > hw) continue;
       touched++;
       if (!active) continue;
@@ -246,6 +263,22 @@ export class GrassField {
       this.mark(i, j);
     }
     return { cut, touched, pts };
+  }
+
+  /**
+   * Soft edges: the mask holds how far a cell is from the edge of a cut (EDGE = on it) instead of cut or not, so
+   * strips get straight edges although a cell is half a metre. tall: mask height (0..1) of the grass beside a cut.
+   * Also softens what is mown already, such as a loaded field.
+   */
+  softEdges(tall) {
+    this.soft = true; this.uniforms.uTall.value = tall;
+    const D = this.data, w = this.w, on = (k) => D[k * 4] > 0 && D[k * 4] <= EDGE;
+    for (let j = 1; j < this.h - 1; j++) for (let i = 1; i < w - 1; i++) {
+      const k = j * w + i; if (D[k * 4] <= EDGE) continue;
+      if (on(k - 1) || on(k + 1) || on(k - w) || on(k + w)) D[k * 4] = Math.min(D[k * 4], EDGE + RAMP * 0.5);
+      else if (on(k - w - 1) || on(k - w + 1) || on(k + w - 1) || on(k + w + 1)) D[k * 4] = Math.min(D[k * 4], EDGE + RAMP);
+    }
+    this.tex.clearUpdateRanges(); this.tex.needsUpdate = true;
   }
 
   /** Lowers grass to height y around (x,z) radius r (the rider's hand). Returns cells touched. */
@@ -284,10 +317,18 @@ export class GrassField {
     for (const m of this.meshes) { m.parent && m.parent.remove(m); m.geometry.dispose(); m.material.dispose(); }
     this.meshes = [];
     const mk = (kind, n, sp, r0, r1, segs, width) => {
-      const g = bladeGeometry(segs); g.instanceCount = n * n;
+      const g = bladeGeometry(segs), T = n / TILE, tiles = [], mid = n / 2, size = TILE * sp;
+      for (let j = 0; j < T; j++) for (let i = 0; i < T; i++) {
+        const x = i * TILE, z = j * TILE, d = Math.hypot(x + TILE / 2 - mid, z + TILE / 2 - mid) * sp;
+        if (d - size * 0.75 < r1 && d + size * 0.75 > r0 - 4) tiles.push({ x, z, d });   // the ring this layer covers
+      }
+      tiles.sort((a, b) => a.d - b.d);
+      const at = new THREE.InstancedBufferAttribute(new Float32Array(tiles.length * 2), 2, false, TILE * TILE); at.setUsage(THREE.DynamicDrawUsage);
+      g.setAttribute('aTile', at); g.instanceCount = 0;
       const u = Object.assign({}, this.uniforms, { uN: { value: n }, uSp: { value: sp }, uR0: { value: r0 }, uR1: { value: r1 }, uWidth: { value: width } });
       const mesh = new THREE.Mesh(g, bladeMaterial(u, kind));
-      mesh.frustumCulled = false; mesh.receiveShadow = true; parent.add(mesh); this.meshes.push(mesh);
+      mesh.frustumCulled = false; mesh.receiveShadow = kind !== 'f';   // the far layer lies outside the shadow map
+      mesh.userData.t = { tiles, at, n, sp }; parent.add(mesh); this.meshes.push(mesh);
     };
     mk('n', q.nN, q.spN, 0, q.rN, 4, 0.045);
     mk('m', q.nM, q.spM, q.rN, q.rM, 2, 0.11);
@@ -302,7 +343,33 @@ export class GrassField {
   /** Starts a ring of bending grass at (x,z). */
   gust(x, z, a) { this.uniforms.uGust.value.set(x, z, 0, a); this.gustT = 0; this.gustA = a; }
 
-  update(cam, time, sunDir) {
+  /** Ground height at a point, for the tile boxes. */
+  groundY(x, z) {
+    const u = this.uniforms; if (!u.uHasTer.value) return 0;
+    const b = u.uTerB.value, n = u.uTerN.value, i = Math.min(n.x - 1, Math.max(0, Math.round((x - b.x) / b.z))), j = Math.min(n.y - 1, Math.max(0, Math.round((z - b.y) / b.z)));
+    return this.terTex.image.data[j * n.x + i];
+  }
+
+  /** Picks the tiles the camera sees. */
+  cull(camera) {
+    camera.updateMatrixWorld(); _fr.setFromProjectionMatrix(_pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const c = camera.position, hilly = this.uniforms.uHasTer.value > 0.5;
+    for (const m of this.meshes) {
+      const { tiles, at, n, sp } = m.userData.t, a = at.array, size = TILE * sp, cx = Math.floor(c.x / sp) - Math.floor(n / 2), cz = Math.floor(c.z / sp) - Math.floor(n / 2);
+      const up = hilly ? size * 0.8 + 1 : 0.2;   // the ground may rise or fall about 45 degrees within a tile
+      let k = 0;
+      for (const t of tiles) {
+        const x = (cx + t.x) * sp, z = (cz + t.z) * sp, y = this.groundY(x + size / 2, z + size / 2);
+        _box.min.set(x - 1.5, y - up, z - 1.5); _box.max.set(x + size + 1.5, y + up + 2.2, z + size + 1.5);   // 1.5 m: leaning and swaying blades
+        if (_fr.intersectsBox(_box)) { a[k * 2] = t.x; a[k * 2 + 1] = t.z; k++; }
+      }
+      m.geometry.instanceCount = k * TILE * TILE; m.visible = k > 0;
+      at.clearUpdateRanges(); at.addUpdateRange(0, k * 2); at.needsUpdate = true;
+    }
+  }
+
+  update(camera, time, sunDir) {
+    const cam = camera.position; this.cull(camera);
     this.gustT += Math.min(0.1, Math.max(0, time - this.lastT)); this.lastT = time;
     const g = this.uniforms.uGust.value; g.z = 1 + this.gustT * 13; g.w = this.gustA * Math.max(0, 1 - this.gustT / 1.6);
     this.uniforms.uCam.value.copy(cam); this.uniforms.uTime.value = time; this.uniforms.uSun.value.copy(sunDir);
