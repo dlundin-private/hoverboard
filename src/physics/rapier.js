@@ -237,7 +237,7 @@ export function setPlanarVel(vx, vz) {
 
 /**
  * One physics step for the board. Returns the state to mirror into the player's P.
- * ctl: {thr, steer, jump, boosting, top (top speed bonus), bTop, turn}
+ * ctl: {thr, steer, jump, boost (strength 0..1), top (top speed bonus), bTop, turn}
  */
 export function stepBoard(dt, ctl, out) {
   if (!S.col) { out.cuts = []; out.landed = out.impact = 0; out.jumped = false; return; }   // a new world whose board is not placed yet
@@ -330,21 +330,21 @@ export function stepBoard(dt, ctl, out) {
   const fs = _v.dot(f), lat = _v.dot(_right), sp = Math.hypot(_v.x, _v.z);
 
   // throttle, brake, boost
-  const base = 24 + ctl.top;
+  const base = 24 + ctl.top, boost = ctl.boost || 0;
   let F = 0;
   // The motor: pulls less the closer it gets to top speed (like an electric motor) and gives nothing above it.
   // Without throttle only air drag and a little hover friction act, so the board glides.
   const need = (v) => TUNE.drag * v * v + TUNE.roll * MASS * v;
   const vf = Math.max(0, fs);
-  if (vf >= TUNE.kickV * 0.85 && (ctl.thr > 0 || ctl.boosting)) {
-    const vtop = ctl.boosting ? base + ctl.bTop : base;
-    const a0 = (ctl.thr > 0 ? TUNE.acc * ctl.thr : 0) + (ctl.boosting ? ctl.bAcc : 0);
+  if (vf >= TUNE.kickV * 0.85 && (ctl.thr > 0 || boost > 0)) {
+    const vtop = base + ctl.bTop * boost;
+    const a0 = (ctl.thr > 0 ? TUNE.acc * ctl.thr : 0) + ctl.bAcc * boost;
     if (vf < vtop) F = need(vf) + MASS * a0 * (1 - vf / vtop);
     // Above top speed it adds nothing but still holds against part of the air, less and less over the next
     // `keep` m/s, so speed won from slopes, landings and boost lasts instead of vanishing at once.
     else F = need(vf) * Math.max(0, 1 - (vf - vtop) / TUNE.keep);
     // uphill the motor takes 70 % of gravity's braking, so ramps and slopes do not eat all the speed
-    if (f.y > 0) F += TUNE.uphillAssist * MASS * GRAVITY * f.y * Math.max(ctl.thr, ctl.boosting ? 1 : 0);
+    if (f.y > 0) F += TUNE.uphillAssist * MASS * GRAVITY * f.y * Math.max(ctl.thr, boost);
   } else if (ctl.thr > 0 && fs < -0.3) {
     // gliding backwards with the throttle on: the motor pushes forward (stops the backward glide, then the kick takes over)
     F = TUNE.brake * 0.6 * MASS * ctl.thr + (f.y > 0 ? TUNE.uphillAssist * MASS * GRAVITY * f.y * ctl.thr : 0);   // facing uphill: also hold against the slope

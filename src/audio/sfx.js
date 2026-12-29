@@ -60,12 +60,12 @@ const ease = (l, v, k) => { l.vol += (v - l.vol) * k; l.h.volume(l.vol, l.id); }
 export function sfxLoops(on, sp, boosting, grounded, mow, laserOn, laserActive, dt) {
   if (!loops) return;
   const k = Math.min(1, dt * 6), v = Math.min(1, sp / 30);
-  ease(loops.hover_tron, on ? 0.16 + v * 0.32 + (boosting ? 0.1 : 0) : 0, k);
-  loops.hover_tron.h.rate(0.62 + v * 1.0 + (boosting ? 0.18 : 0), loops.hover_tron.id);   // the light-cycle glide
-  ease(loops.hover_low, on ? 0.32 + v * 0.18 + (boosting ? 0.08 : 0) : 0, k);
+  ease(loops.hover_tron, on ? 0.16 + v * 0.32 + boosting * 0.1 : 0, k);
+  loops.hover_tron.h.rate(0.62 + v * 1.0 + boosting * 0.18, loops.hover_tron.id);   // the light-cycle glide
+  ease(loops.hover_low, on ? 0.32 + v * 0.18 + boosting * 0.08 : 0, k);
   loops.hover_low.h.rate(0.85 + v * 0.3, loops.hover_low.id);
-  ease(loops.hover_high, on ? 0.02 + v * v * 0.16 + (boosting ? 0.08 : 0) : 0, k);
-  loops.hover_high.h.rate(0.9 + v * 0.5 + (boosting ? 0.1 : 0), loops.hover_high.id);
+  ease(loops.hover_high, on ? 0.02 + v * v * 0.16 + boosting * 0.08 : 0, k);
+  loops.hover_high.h.rate(0.9 + v * 0.5 + boosting * 0.1, loops.hover_high.id);
   ease(loops.wind, on ? Math.min(0.75, v * v * 0.8) * (grounded ? 1 : 1.2) : 0, k);
   loops.wind.h.rate(0.85 + v * 0.35, loops.wind.id);
   ease(loops.laser_hum, laserOn ? 0.08 + (laserActive ? 0.18 : 0) + mow * 0.1 : 0, k);

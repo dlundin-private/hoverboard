@@ -1137,7 +1137,7 @@ const calmMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
 // Flow, 0..1: grows with pumping, soft landings, tricks, rings and mowing at speed, fades slowly, and is
 // lost in hard landings, knocks and bails. It drives the music, the life in the wake and a little of the camera;
 // it never changes the physics.
-let flow=0,pressT=0,pumpHints=+(store.get('hk-pump-hints')||0),pumpHintT=0,flyT=0;
+let boostEmpty=false,flow=0,pressT=0,pumpHints=+(store.get('hk-pump-hints')||0),pumpHintT=0,flyT=0;
 const addFlow=v=>{flow=clamp(flow+v,0,1)};
 const life=new Life(scene,IS_PHONE);
 function placePlayer(){
@@ -1147,11 +1147,16 @@ function placePlayer(){
   Phys.placeBoard(P.x,P.z,P.h,curShape,P.gy);safePos={x:P.x,z:P.z,h:P.h};stuckT=0;
   camH=P.h;camLX=Math.sin(P.h);camLZ=Math.cos(P.h);camera.position.set(P.x-Math.sin(P.h)*7,P.y+3,P.z-Math.cos(P.h)*7);
   trails.forEach(t=>t.hist.length=0);
-  flow=0;pressT=0;camSp=camAir=camSlope=camPress=0;life.clear();
+  boostEmpty=false;P.boostK=P.bst=0;flow=0;pressT=0;camSp=camAir=camSlope=camPress=0;life.clear();
 }
 function bump(v){if(v<2)return;shake=Math.min(0.6,shake+v*0.03);sfx('land',Math.min(1,v*0.09),0.9+Math.random()*0.2,80)}
 function physics(dt,inp){
-  const boosting=inp.boost&&P.boost>0.02&&inp.thr>=0;
+  // An empty boost stays off until it is worth using again: let go and have 15 %, or keep holding until it is
+  // half full. The strength (boostK) fades in and out, and the motor, view and sound all follow it.
+  if(P.boost<=0.02)boostEmpty=true;else if(boostEmpty&&(P.boost>=0.5||(!inp.boost&&P.boost>=0.15)))boostEmpty=false;
+  const boosting=inp.boost&&!boostEmpty&&inp.thr>=0;
+  P.boostK=clamp((P.boostK||0)+(boosting?dt/0.25:-dt/0.7),0,1);if(inp.thr<0)P.boostK=0;
+  const bk=P.boostK*P.boostK*(3-2*P.boostK);
   const E=EDGES[cfg.edge];
   if(boosting)P.boost=Math.max(0,P.boost-0.34*dt);else P.boost=Math.min(1,P.boost+0.05*dt);
   // cut what the board reaches before the physics stops it
@@ -1180,7 +1185,7 @@ function physics(dt,inp){
   if(inp.press)pressT+=dt;const charge=Math.min(1,Math.max(0,pressT-0.12)/0.5);if(!inp.press)pressT=0;
   const n=dt>0.019?2:1;let landed=0,landN=0,jumped=false,impact=0;
   for(let k=0;k<n;k++){
-    Phys.stepBoard(dt/n,{thr:inp.thr,steer:inp.steer,flip:!P.grounded&&airT&&airT.armed?inp.thr:0,jump:inp.jump&&k===0,charge,press:!!inp.press,boosting,top:curShape.top,bTop:E.bTop,bAcc:E.bAcc,turn:curShape.turn,canCut,kickDv:kickDv/n,kicking:kickT>=0},P);
+    Phys.stepBoard(dt/n,{thr:inp.thr,steer:inp.steer,flip:!P.grounded&&airT&&airT.armed?inp.thr:0,jump:inp.jump&&k===0,charge,press:!!inp.press,boost:bk,top:curShape.top,bTop:E.bTop,bAcc:E.bAcc,turn:curShape.turn,canCut,kickDv:kickDv/n,kicking:kickT>=0},P);
     if(P.landed>landed)landN=P.landN;landed=Math.max(landed,P.landed);jumped=jumped||P.jumped;impact=Math.max(impact,P.impact);
     if(P.cuts.length){for(const o of P.cuts)cutObstacle(o);Phys.setPlanarVel(P.vx,P.vz)}
   }
@@ -1213,8 +1218,8 @@ function physics(dt,inp){
   if(!P.grounded){if(!airT)airT={yaw:0,pitch:0,t:0,armed:false};if(inp.thr===0)airT.armed=true;airT.yaw+=P.wy*dt;airT.pitch+=P.wr*dt;airT.t+=dt}
   else if(airT){landTrick(airT);airT=null}
   if(import.meta.env.DEV)window.__air=airT&&{...airT,g:P.grounded,thr:inp.thr};
-  P.bst=boosting;
-  let acc=0;if(inp.thr>0)acc=17*inp.thr;else if(inp.thr<0)acc=28*inp.thr;if(boosting)acc+=E.bAcc;
+  P.bst=bk;
+  let acc=0;if(inp.thr>0)acc=17*inp.thr;else if(inp.thr<0)acc=28*inp.thr;acc+=E.bAcc*bk;
   P.steerS+=(inp.steer-P.steerS)*Math.min(1,8*dt);P.accS+=(acc-P.accS)*Math.min(1,5*dt);
   if(P.jumped)whoosh(0.22);
   if(P.landed>1.5)bump(P.landed*0.6*(1-0.8*soft));
@@ -2075,7 +2080,7 @@ function frame(t){
     shake*=Math.exp(-6*dt);
     {const hT=!P.grounded&&sp>3?Math.atan2(P.vx,P.vz):P.h;camera.lookAt(P.x+Math.sin(hT)*16,P.y+0.25,P.z+Math.cos(hT)*16)}
     camera.rotateZ(leanS*0.45);
-    const fov=Math.min(100,72+sp*0.7+(P.bst?7:0));if(Math.abs(fov-fovNow)>0.2){fovNow=fov;camera.fov=fov;camera.updateProjectionMatrix()}
+    const fov=Math.min(100,72+sp*0.7+(P.bst||0)*7);if(Math.abs(fov-fovNow)>0.02){fovNow=fov;camera.fov=fov;camera.updateProjectionMatrix()}
   }else if(state==='garage'){
     gOrbit+=dt*0.35;
     camera.position.set(P.x+Math.sin(gOrbit)*4.2,P.y+1.7,P.z+Math.cos(gOrbit)*4.2);camera.lookAt(P.x,P.y-0.55,P.z);
@@ -2098,7 +2103,7 @@ function frame(t){
     camera.position.x+=(Math.random()-0.5)*shake;camera.position.y+=(Math.random()-0.5)*shake;
     {const ax=!P.grounded&&sp>3?P.vx/sp:fx,az=!P.grounded&&sp>3?P.vz/sp:fz;camLX+=(ax-camLX)*e(9);camLZ+=(az-camLZ)*e(9)}   // in the air look along the flight, not along the spinning board
     camera.lookAt(P.x+camLX*4,P.y+0.9+camSlope*2.5-camAir*0.3,P.z+camLZ*4);if(!calmMotion.matches)camera.rotateZ(leanS*0.1);
-    const fov=Math.min(94,59+camSp*0.85+flow*3+(P.bst?7:0));if(Math.abs(fov-fovNow)>0.2){fovNow=fov;camera.fov=fov;camera.updateProjectionMatrix()}
+    const fov=Math.min(94,59+camSp*0.85+flow*3+(P.bst||0)*7);if(Math.abs(fov-fovNow)>0.02){fovNow=fov;camera.fov=fov;camera.updateProjectionMatrix()}
   }
 
   if(state!=='menu'&&state!=='garage'){
@@ -2113,16 +2118,16 @@ function frame(t){
     if(status.className!==cls)status.className=cls;
     setText(stText,tier?tier[1]:(touchedGrass&&playing?'För sakta, gräset bromsar':(!P.grounded?'I luften':'Klipper från '+Math.round(TIER.grass*3.6)+' km/h')));
     drawMinimap(P,W.route,state==='race'||state==='countdown'?cpIdx:-1);
-    $('boostBar').style.transform='scaleX('+P.boost.toFixed(3)+')';
+    $('boostBar').style.transform='scaleX('+P.boost.toFixed(3)+')';$('boostBar').style.opacity=boostEmpty?0.35:1;   // dim: empty, filling up
     const fill=$('spdFill');fill.style.transform='scaleX('+Math.min(1,sp/SPD_MAX).toFixed(3)+')';fill.style.background=tier?TIERCOL[tier[0]]:'var(--muted)';
   }
-  {const fx2=$('speedfx'),play2=state==='race'||state==='free'||state==='rec'||state==='done';const o=play2?clamp((sp-22)/14,0,0.28)+(P.bst&&sp>20?0.08:0):0;
+  {const fx2=$('speedfx'),play2=state==='race'||state==='free'||state==='rec'||state==='done';const o=play2?clamp((sp-22)/14,0,0.28)+(P.bst||0)*0.08*clamp((sp-18)/4,0,1):0;
     fx2.style.opacity=o.toFixed(2);if(o>0)fx2.style.transform='rotate('+((Math.random()-0.5)*1.2).toFixed(2)+'deg) scale('+(1+Math.random()*0.03).toFixed(3)+')';
     $('fps').classList.toggle('hidden',!(showFps&&state!=='menu'))}
   showMinimap(state!=='menu'&&state!=='garage'&&!hud.classList.contains('hidden'));
   if(toastT>0){toastT-=dt;if(toastT<=0)$('toast').style.opacity=0}
   mowLevel*=Math.exp(-4*dt);
-  audioFrame((playing||state==='done'||state==='garage')&&!muted,state==='garage'?0:sp,!!P.bst,!!P.grounded,mowLevel,cfg.edge==='laser'&&(playing||state==='garage')&&!muted,!!active&&!muted,dt);
+  audioFrame((playing||state==='done'||state==='garage')&&!muted,state==='garage'?0:sp,P.bst||0,!!P.grounded,mowLevel,cfg.edge==='laser'&&(playing||state==='garage')&&!muted,!!active&&!muted,dt);
 
   musicFrame((playing||state==='done')&&!muted&&music,sp,flow,!!P.grounded);
   {const s=Math.max(sp,0.1);if(sp>1)W.grass.wake(P.x,P.z,P.vx/s,P.vz/s,(playing||state==='done')&&P.y-P.gy<1.5?clamp((sp-3)/18,0,1)*0.9:0);else W.grass.wake(P.x,P.z,fx,fz,0)}
