@@ -10,7 +10,7 @@ export const HOVER_IDLE = 0.16;  // standing still the board sinks low, so the r
 export const JUMP_V = 5.6;       // upward speed when jumping, m/s (peak about 1.6 m)
 export const DRAG = 0.45;        // air drag for a rider, F = ½·ρ·CdA·v² ≈ 0.45·v²
 const ROLL = 0.04;               // hover friction (linear), 1/s: a hoverboard glides far
-export const KICK_V = 4;          // below this the rider kicks the board into motion
+export const RIDE_MIN = 1.4;      // below this the board does not pull: the rider runs with it and jumps on (board/mount.js)
 const A_LAT = 17;                // maximum lateral acceleration in a carve, m/s²
 const ACC = 17;                  // motor acceleration from standstill, m/s²
 const GRIP = 5;                  // lateral grip on the ground, 1/s
@@ -21,7 +21,7 @@ const SPRING_HZ = 5.5, SPRING_ZETA = 1.05;
 export const TUNE = {
   springHz: SPRING_HZ, springZeta: SPRING_ZETA, hover: HOVER, hoverIdle: HOVER_IDLE,
   acc: ACC, brake: 28, uphillAssist: 0.7, drag: DRAG, roll: ROLL, grip: GRIP, aLat: A_LAT,
-  kickV: KICK_V, jumpV: JUMP_V, softKnock: 0.33,
+  rideMin: RIDE_MIN, jumpV: JUMP_V, softKnock: 0.33,
   pump: 1.5, pumpUp: 2.5, dive: 9, keep: 14, hug: 9,             // pressing down: extra pull along the slope (x gravity), extra fall in the air (m/s²)
 };
 export const TUNE_DEFAULTS = { ...TUNE };
@@ -252,13 +252,13 @@ export function stepBoard(dt, ctl, out) {
   const kTot = MASS * (2 * Math.PI * TUNE.springHz) ** 2, k = kTot / 4;
   const c = 2 * TUNE.springZeta * Math.sqrt(kTot * MASS) / 4;
   // the board rises from idle height to full hover height as it picks up speed
-  // while the rider pushes off, the board stays low so the push foot reaches the ground
-  const hsp = ctl.kicking ? 0 : Math.min(1, Math.hypot(_v.x, _v.z) / 6), want = TUNE.hoverIdle + (TUNE.hover - TUNE.hoverIdle) * hsp * hsp * (3 - 2 * hsp);
-  // The height changes at a steady pace: the springs are stiff, so a sudden step (the last kick is done and
+  // while the rider is on foot the board stays low, ready to step onto
+  const hsp = ctl.onFoot ? 0 : Math.min(1, Math.hypot(_v.x, _v.z) / 6), want = TUNE.hoverIdle + (TUNE.hover - TUNE.hoverIdle) * hsp * hsp * (3 - 2 * hsp);
+  // The height changes at a steady pace: the springs are stiff, so a sudden step (the rider has just landed and
   // the board is already fast) would throw the board a metre into the air.
   S.hov += Math.max(-1.2 * dt, Math.min(0.35 * dt, want - S.hov)); const hov = S.hov;
   // pressing down: the rider sinks and the board rides lower
-  S.press += ((ctl.press && !ctl.kicking ? 1 : 0) - S.press) * Math.min(1, 10 * dt);
+  S.press += ((ctl.press && !ctl.onFoot ? 1 : 0) - S.press) * Math.min(1, 10 * dt);
   const rest = Math.max(TUNE.hoverIdle, hov - 0.14 * S.press) + (MASS * GRAVITY) / kTot;
   let hits = 0, gsum = 0; _n.set(0, 0, 0);
   const down = { x: -_up.x, y: -_up.y, z: -_up.z };
@@ -336,7 +336,7 @@ export function stepBoard(dt, ctl, out) {
   // Without throttle only air drag and a little hover friction act, so the board glides.
   const need = (v) => TUNE.drag * v * v + TUNE.roll * MASS * v;
   const vf = Math.max(0, fs);
-  if (vf >= TUNE.kickV * 0.85 && (ctl.thr > 0 || boost > 0)) {
+  if (vf >= TUNE.rideMin * 0.85 && (ctl.thr > 0 || boost > 0)) {
     const vtop = base + ctl.bTop * boost;
     const a0 = (ctl.thr > 0 ? TUNE.acc * ctl.thr : 0) + ctl.bAcc * boost;
     if (vf < vtop) F = need(vf) + MASS * a0 * (1 - vf / vtop);
@@ -346,7 +346,7 @@ export function stepBoard(dt, ctl, out) {
     // uphill the motor takes 70 % of gravity's braking, so ramps and slopes do not eat all the speed
     if (f.y > 0) F += TUNE.uphillAssist * MASS * GRAVITY * f.y * Math.max(ctl.thr, boost);
   } else if (ctl.thr > 0 && fs < -0.3) {
-    // gliding backwards with the throttle on: the motor pushes forward (stops the backward glide, then the kick takes over)
+    // gliding backwards with the throttle on: the motor pushes forward (stops the backward glide, then the run takes over)
     F = TUNE.brake * 0.6 * MASS * ctl.thr + (f.y > 0 ? TUNE.uphillAssist * MASS * GRAVITY * f.y * ctl.thr : 0);   // facing uphill: also hold against the slope
   } else if (ctl.thr < 0) F = fs > 1 ? TUNE.brake * MASS * ctl.thr : (fs > -8 ? 9 * MASS * ctl.thr : 0);
   if (!grounded) F *= 0.15;
@@ -361,7 +361,7 @@ export function stepBoard(dt, ctl, out) {
   }
   out.pump = pump;
   let ix = f.x * F * dt, iy = f.y * F * dt, iz = f.z * F * dt;
-  if (ctl.kickDv && grounded) { ix += f.x * MASS * ctl.kickDv; iy += f.y * MASS * ctl.kickDv; iz += f.z * MASS * ctl.kickDv; }
+  if (ctl.runDv && grounded) { ix += f.x * MASS * ctl.runDv; iy += f.y * MASS * ctl.runDv; iz += f.z * MASS * ctl.runDv; }
   // air drag and hover friction
   const vm = _v.length();
   const roll = grounded ? TUNE.roll * MASS : 0;

@@ -81,15 +81,22 @@ export function createRider(mats) {
     lg.ft.rotation.set(th1 - bend - hips.rotation.x, footYaw, -roll);
   }
 
-  // the push: previous phase (to tell a following stride from the first) and where the foot was when it ended
-  let kPrev = -1, kRun = false; const kFoot = new THREE.Vector3(-FOOT_X, DECK_Y, 0.02);
   const S = { crouch: 0.3, shift: 0, lean: 0, twist: 0, armLag: 0, look: 0, bal: 0 };
-  const fL = new THREE.Vector3(), fR = new THREE.Vector3();
+  const fL = new THREE.Vector3(), fR = new THREE.Vector3(), fS = new THREE.Vector3();
+  // a foot on the run: on the ground from ahead to behind, then up and forward again (x = the running direction)
+  function stepFoot(phase, amp, z, stand) {
+    const p = phase - Math.floor(phase), G = 0.4;
+    if (p < G) return fS.set((0.36 - 0.8 * p / G) * amp + stand * (1 - amp), DECK_Y, z);
+    const u = (p - G) / (1 - G);
+    return fS.set((-0.44 + 0.8 * smooth(u)) * amp + stand * (1 - amp), DECK_Y + Math.sin(u * Math.PI) * 0.34 * amp, z);
+  }
   let lastVy = 0;
 
   /**
-   * st: {sp, thr, brake, lean (rad, + = toward the toes), yaw (rad/s), vy, air, landed, kick (phase 0..1 or -1),
- *      hw (board half width), groundY (ground below the board centre, negative), dt}
+   * st: {sp, thr, brake, lean (rad, + = toward the toes), yaw (rad/s), vy, air, landed, dt,
+   *      run: {w (1 = on foot beside the board, 0 = riding), phase (0 right foot plants, 0.5 left), legs (0 standing, 1 running),
+   *            hold (1 = board in the right hand), tuck (0..1, knees up in the jump onto the board)}}
+   * On foot the root stands on the ground (y = 0) and the body faces the nose; riding, y = 0 is the board.
    * Returns the inner hand's world position and how far the rider reaches.
    */
   function update(st) {
@@ -103,21 +110,13 @@ export function createRider(mats) {
     if (st.press) crouch = Math.max(crouch, 0.82);   // pressing down
     if (!st.air && jolt > 8) S.crouchV = (S.crouchV || 0) + Math.min(3, jolt * 0.02);
     if (st.landed > 1) S.crouchV = (S.crouchV || 0) + Math.min(4, st.landed * 0.45);
-    const kicking = st.kick >= 0;
     // weight: over the front foot to go faster, over the back foot to brake
     // weight follows physics: lean along the line of the force from the feet (st.pitch = tan of that angle along the board),
     // plus a little anticipation from the controls (front foot to speed up, back foot to brake)
     let shift = Math.max(-1, Math.min(1, (st.pitch || 0) * 1.5 + (st.brake ? -0.25 : st.thr > 0 ? 0.15 * st.thr : 0)));
     let twist = st.yaw * 0.18;                    // shoulders lead the turn
-    if (kicking) {
-      // getting going: face the nose, stand on the front leg and run with the back one beside the board;
-      // the standing knee gives a little as the foot drives back
-      const p = st.kick, dip = Math.sin(Math.min(1, Math.max(0, (p - 0.15) / 0.55)) * Math.PI);
-      crouch = 0.62 + 0.2 * dip; shift = 0; twist = 0;
-    }
-    // how much of the running pose is showing: at speed the rider turns back into the sideways stance
-    spring(S, 'kw', kicking ? 1 : 0, 7, 1, dt);
-    const kw = Math.max(0, Math.min(1, S.kw));
+    // how much of the running pose is showing: in the jump the body turns into the sideways stance
+    const run = st.run, kw = run ? run.w : 0, legs = run ? run.legs : 0;
     spring(S, 'crouch', Math.min(0.85, crouch), 16, 0.55, dt);
     spring(S, 'shift', shift, 11, 0.8, dt);
     spring(S, 'lean', st.lean, 12, 0.9, dt);
@@ -129,51 +128,24 @@ export function createRider(mats) {
     spring(S, 'bal', bal, 9, 0.7, dt);
 
     // hips: down when crouching, over the front foot when pumping, toward toes/heels in a carve
-    // when kicking, the hips move out over the toe edge so the push foot can reach the ground beside the board
-    // while running the hips face the nose (a quarter turn) over the standing foot
+    // on foot the hips face the nose (a quarter turn)
     const mix = (a, b) => a + (b - a) * kw;
-    hips.position.set(mix(S.shift * 0.26, 0.02), 0.97 - c * 0.36, mix(toe * 0.18 - heel * 0.26, 0.2));   // kicking: out over the edge on the push foot's side
-    hips.rotation.set(mix(0.05 + c * 0.15, 0.12), mix(S.shift * 0.12 + S.twist * 0.25, Math.PI / 2), 0);
+    hips.position.set(mix(S.shift * 0.26, 0), mix(0.97 - c * 0.36, 0.97 - 0.05 * legs), mix(toe * 0.18 - heel * 0.26, 0));
+    hips.rotation.set(mix(0.05 + c * 0.15, 0.1 * legs), mix(S.shift * 0.12 + S.twist * 0.25, Math.PI / 2), 0);
     // back bends forward with the crouch; chest counter-rotates against the hips
     // running: a straight back leaning a little into the push, head up and looking straight ahead
     const nk = 1 - kw;
-    spine.rotation.set(mix(0.15 + c * 0.25 + toe * 0.2 - heel * 0.08, 0.38), S.twist * 0.35 * nk, -S.shift * 0.32 * nk);
-    chest.rotation.set(mix(0.08 + c * 0.15 + toe * 0.15, 0.08), S.twist * 0.45 * nk, (-S.lean * 0.15 - S.shift * 0.18) * nk);
-    neck.rotation.set(mix(-0.15 - c * 0.35, -0.55), (0.95 - S.twist * 0.8) * nk, S.lean * 0.15 * nk);  // eyes on the line ahead
-    head.rotation.set(0, 0.2, 0);
+    spine.rotation.set(mix(0.15 + c * 0.25 + toe * 0.2 - heel * 0.08, 0.03 + 0.2 * legs), S.twist * 0.35 * nk, -S.shift * 0.32 * nk);
+    chest.rotation.set(mix(0.08 + c * 0.15 + toe * 0.15, 0.02 + 0.04 * legs), S.twist * 0.45 * nk, (-S.lean * 0.15 - S.shift * 0.18) * nk);
+    neck.rotation.set(mix(-0.15 - c * 0.35, -0.03 - 0.3 * legs), (0.95 - S.twist * 0.8) * nk, S.lean * 0.15 * nk);  // eyes on the line ahead
+    head.rotation.set(0, 0.2 * nk, 0);
 
-    // feet: the front foot stays planted; the back foot can push
-    // stance feet; while running the front foot stands under the body and the back foot runs beside the board
-    fL.set(mix(FOOT_X, 0.04), DECK_Y, mix(0.02, -0.06));
-    fR.set(-FOOT_X, DECK_Y, 0.02);
-    let drop = 0;
-    if (kicking) {
-      const p = st.kick, G = st.groundY, OUT = st.hw + 0.04, UPY = DECK_Y + 0.4;
-      if (p < kPrev) kRun = true;                        // phase wrapped: a following stride starts from the air
-      kPrev = p;
-      const ax = kRun ? 0.05 : -FOOT_X, ay = kRun ? UPY : DECK_Y, az = kRun ? 0.16 : 0.02;
-      if (p < 0.2) {                                     // reach forward and down, plant ahead of the hips
-        const u = smooth(p / 0.2);
-        fR.set(ax + (0.3 - ax) * u, ay + (G - ay) * u + Math.sin(u * Math.PI) * 0.06, az + (OUT - az) * u);
-      } else if (p < 0.62) {                             // planted, driving hard: the board runs away from the foot, faster and faster
-        const u = (p - 0.2) / 0.42, e = u * u * (3 - 2 * u) * 0.6 + u * 0.4;
-        fR.set(0.3 - e * 0.68, G, OUT);
-      } else {                                           // knee up and swing forward, like a running stride
-        const u = smooth((p - 0.62) / 0.38);
-        fR.set(-0.38 + u * 0.46, G + (UPY - G) * u + Math.sin(u * Math.PI) * 0.15, OUT + (0.16 - OUT) * u);
-      }
-      kFoot.copy(fR);
-      // the standing knee bends as far as it takes for the push foot to really reach the ground
-      const th = hips.rotation.y, jx = hips.position.x - 0.11 * Math.cos(th), jz = hips.position.z + 0.11 * Math.sin(th);
-      const reach = fR.y + 0.06 + Math.sqrt(Math.max(0.04, 0.87 * 0.87 - (fR.x - jx) ** 2 - (fR.z - jz) ** 2));
-      drop = Math.max(0, hips.position.y - Math.max(0.6, reach));
-    } else {
-      kPrev = -1; kRun = false;
-      // up to speed: the back foot steps onto the deck as the body turns into the stance
-      if (kw > 0.01) fR.set(-FOOT_X + (kFoot.x + FOOT_X) * kw, DECK_Y + (kFoot.y - DECK_Y) * kw + Math.sin(kw * Math.PI) * 0.08, 0.02 + (kFoot.z - 0.02) * kw);
+    // feet: planted on the deck; on foot they step under the body, and in the jump the knees come up
+    fL.set(FOOT_X, DECK_Y, 0.02); fR.set(-FOOT_X, DECK_Y, 0.02);
+    if (kw > 0) {
+      fR.lerp(stepFoot(run.phase, legs, 0.09, 0.05), kw); fL.lerp(stepFoot(run.phase + 0.5, legs, -0.09, -0.05), kw);
+      fR.y += run.tuck * 0.2; fL.y += run.tuck * 0.26;
     }
-    // the hips sink and rise smoothly for the push, never in a jerk (that looked like a little hop)
-    S.drop = (S.drop || 0) + (drop - (S.drop || 0)) * Math.min(1, 11 * dt); hips.position.y -= S.drop;
     solveLeg(legL, fL, 0); solveLeg(legR, fR, 0);
 
     // arms: out for balance, lagging behind the body; in a deep carve the inner hand reaches for the ground
@@ -185,11 +157,12 @@ export function createRider(mats) {
     armL.sh.rotation.z += S.bal * 0.6; armR.sh.rotation.z -= S.bal * 0.6; armL.el.rotation.x -= S.bal * 0.3; armR.el.rotation.x -= S.bal * 0.3;
     if (st.air) { armL.sh.rotation.z += 0.55; armR.sh.rotation.z -= 0.55; armL.el.rotation.x -= 0.3; armR.el.rotation.x -= 0.3; }
     if (kw > 0.001) {
-      // running arms: bent elbows, each arm swings against its leg
-      const p = Math.max(0, st.kick), sw = !kicking ? 0 : p < 0.2 ? -0.3 * smooth(p / 0.2) : p < 0.62 ? -0.3 + 1.6 * ((p - 0.2) / 0.42) : 1.3 * (1 - smooth((p - 0.62) / 0.38));
-      armR.sh.rotation.x = mix(armR.sh.rotation.x, 0.3 - sw * 1.0); armR.sh.rotation.z = mix(armR.sh.rotation.z, -0.14);
-      armL.sh.rotation.x = mix(armL.sh.rotation.x, -0.4 + sw * 1.0); armL.sh.rotation.z = mix(armL.sh.rotation.z, 0.14);
-      armR.el.rotation.x = mix(armR.el.rotation.x, -1.25); armL.el.rotation.x = mix(armL.el.rotation.x, -1.25);
+      // on foot: the left arm swings against its leg with a bent elbow, the right one holds the board by its deck
+      // pad, straight down, and swings forward to let it go
+      const sw = Math.cos(run.phase * Math.PI * 2) * legs, h = run.hold, toss = Math.sin(Math.PI * Math.min(1, 1 - h));
+      armL.sh.rotation.x = mix(armL.sh.rotation.x, 0.05 - sw * 0.7); armL.sh.rotation.z = mix(armL.sh.rotation.z, 0.12); armL.el.rotation.x = mix(armL.el.rotation.x, -0.2 - legs);
+      armR.sh.rotation.x = mix(armR.sh.rotation.x, (0.05 + sw * 0.12) * h - toss * 0.9 + (1 - h) * sw * 0.5); armR.sh.rotation.z = mix(armR.sh.rotation.z, -0.12 - 0.1 * h); armR.el.rotation.x = mix(armR.el.rotation.x, -0.12 - 0.7 * (1 - h));
+      armL.sh.rotation.z += run.tuck * 0.9; armR.sh.rotation.z -= run.tuck * 0.9;   // arms out for balance in the jump
     }
 
     // safety: a bad input must not leave the body in an invalid pose for good
@@ -201,7 +174,7 @@ export function createRider(mats) {
   }
 
   const boxMesh = skinify(root);
-  return { root, update, boxMesh, bones: { hips, spine, chest, neck, armL, armR, legL, legR }, get shift() { return S.shift; }, get kw() { return Math.max(0, Math.min(1, S.kw || 0)); } };
+  return { root, update, boxMesh, bones: { hips, spine, chest, neck, armL, armR, legL, legR }, get shift() { return S.shift; } };
 }
 
 // All the body parts (about 30 boxes and spheres) drawn as one skinned mesh: each part is rigidly

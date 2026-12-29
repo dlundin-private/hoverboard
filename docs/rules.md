@@ -1,10 +1,10 @@
 # Game rules, constants and data formats
 
 ## Movement (Rapier physics, since 2026-12-19)
-- Board + rider weigh 85 kg, carried by four stiff hover springs (5.5 Hz, damping ratio 1.05). Standing still the board sinks to 0.16 m so the rider can kick off the ground; it rises to the riding height 0.42 m by about 20 km/h. The springs' rays start 0.6 m above the board and the front ones look ahead with speed, so the board rides up ramps.
+- Board + rider weigh 85 kg, carried by four stiff hover springs (5.5 Hz, damping ratio 1.05). Standing still the board sinks to 0.16 m ready to step onto; it rises to the riding height 0.42 m by about 20 km/h. The springs' rays start 0.6 m above the board and the front ones look ahead with speed, so the board rides up ramps.
 - Gravity 9.81 m/s². Air drag F = 0.45·v² (a rider's ½·ρ·CdA), hover friction 0.04/s. Without throttle the board glides: from 87 km/h it drops to about 50 km/h in 4 s.
 - If the board lies on its side, or is stuck against an obstacle while you throttle, it is put back on the last safe spot after about a second.
-- Below 4 m/s the rider kicks: each push (0.7 s) adds about 2.6 m/s. Above that the motor takes over: acceleration 17 m/s² from rest, fading linearly to zero at top speed 24 m/s (86 km/h) + the board's bonus. Uphill the motor carries 70 % of the slope's pull while throttling.
+- Below 1.2 m/s the board does not pull: the rider runs with it and jumps on (see "Getting going"). Above that the motor works: acceleration 17 m/s² from rest, fading linearly to zero at top speed 24 m/s (86 km/h) + the board's bonus. Uphill the motor carries 70 % of the slope's pull while throttling.
 - Boost: extra acceleration and top speed per edge (table below), charged by everything you cut.
 - Brake 28 m/s², reverse 9 m/s² (max 8 m/s). Side grip 5/s gives a little drift.
 - Turning is limited by carve grip: yaw rate ≤ 17 m/s² / speed (× the board's turn factor, max 2.6 rad/s). At 25 m/s a 90° turn takes about 2.3 s; a jump lets you spin the board freely (3.2 rad/s) while the velocity keeps its direction.
@@ -123,7 +123,7 @@ Segment `k` ends at ring `splits[k]` (the last segment at the last ring) and sta
 - Tuning: ?tune=1 opens a lil-gui panel with the board's feel (springs, hover height, acceleration, brake, uphill help, drag, glide friction, kick speed, carve force, grip, jump) and the bail limits. Values are kept in that browser; "Kopiera värdena" copies them as JSON.
 - The rider's body is the CC0 Universal Base Characters male by Quaternius (public/models/rider.gltf, no textures, suit material from the garage, helmet and visor on the head bone). The game's own skeleton still does the animation, IK and ragdoll; after loading, each model bone is turned to point like its game bone and keeps that rotation offset, and the pelvis follows the hips. The box rider stays as the invisible skeleton (and shows until the model has loaded).
 - Phones (coarse pointer): pixel ratio starts at 1.25 (at most 1.5, at least 0.9), full-detail and shadow radius 60 m, shadow map 1024, grass quality at most 1, no post-processing (switching it on compiles shaders, a freeze of seconds on iOS). If the WebGL context is lost (iOS under memory pressure) the game says so and reloads. While a map is built the picture pauses and a message says so.
-- Throttle while gliding backwards pushes forward (60 % of the brake force, plus uphill help when facing uphill); the kick starts from the forward speed, so it also works after a backward glide.
+- Throttle while gliding backwards pushes forward (60 % of the brake force, plus uphill help when facing uphill); the run starts from the forward speed, so it also works after a backward glide.
 - Speed kept after each cut: bush 0.97, hedge piece 0.985, fence 0.96, small tree 0.94, big tree 0.89 (was 0.93/0.94/0.92/0.86/0.78); the loss can be scaled in the tuning panel (Klippning, fartförlust).
 
 ## Generated tracks
@@ -141,9 +141,6 @@ Segment `k` ends at ring `splits[k]` (the last segment at the last ring) and sta
 - Bushes are sensors: below cutting speed the board ploughs through them and slows down (about 2.2/s exponential drag), at cutting speed it cuts them. They never throw you off.
 - Hitting a ramp counts only the speed really lost, not the change of direction, so riding into a ramp lifts you instead of counting as a knock.
 - Flips: 7.5 rad/s with input; a flip under way keeps turning at least 5 rad/s when released until the board is nearly upright. The tipped-over check only counts near the ground, and an upside-down board never reads as landed. A landing throws you off only if the board is more than about 78° off upright.
-- While kicking, the board keeps its low standing hover (16 cm) so the push foot reaches the ground.
-- Kick-off: the rider faces the nose (hips a quarter turn), stands on the front leg under the body and runs with the back leg beside the board: plant ahead, drive hard as the board runs away from the foot (about 0.9 m, speeding up), the standing knee bending as far as it takes for the foot to really reach the ground, then knee up and swing forward like a stride; the arms swing against the legs with bent elbows. Up to speed, the body turns back into the sideways stance and the back foot steps onto the deck; the pose blends in and out.
-- Kick-off motion capture: while the push pose shows, the upper body (spine, neck, head, shoulders, arms, hands) and the push foot's ankle and toes follow the Sprint_Loop clip of Quaternius' Universal Animation Library (CC0), as the change from the clip's rest pose applied to the rider's own rest pose, blended by the push weight. One push is one full clip cycle: the clip's right foot going from furthest forward to furthest back is stretched over the planted push (phase 0.2 to 0.62), its recovery over the swing. The push leg's hip and knee also follow the clip during the swing (from 0.62, and before the plant from the second stride on), handing back to the IK from phase 0.1 to 0.2 so the foot plants where the game puts it. The clip leg is rolled about the body's forward axis to keep the ankle as far out beside the board as the IK has it, and its weight is halved (twice, then dropped) if the ankle or toes would go through the ground. The standing leg always stays on the IK. Data: public/models/rider-anim.json (scripts/anim-asset.mjs).
 
 ## Flow (2026-12-29)
 - Jump button (Space, or Hopp on touch): hold to press down, let go to jump. A quick tap is a plain jump; holding for 0.6 s gives up to 30 % more.
@@ -156,9 +153,20 @@ Segment `k` ends at ring `splits[k]` (the last segment at the last ring) and sta
 - Music (audio/music.js) is our own, synthesised in the browser: pad always, bass with speed, arpeggio with flow over 0.15, beat with flow over 0.45; in the air it darkens to the pad. The sound button steps through sound and music, sound only, silent.
 - Times: runs before TIMES_SINCE (net/config.js) are not shown or compared, and local times use new keys (hk-best2, hk-runs2), because the physics changed. Nothing was deleted.
 - In the air: a short hop over a bump still counts as riding. The nose follows the direction of travel, the board turns to lie flat on the slope it is coming down on (looked up 0.25 s ahead, level when high up), and it is pulled a little toward the ground (9 m/s² below 0.9 m). Trick air starts with a jump or above 2.2 m: only there can you flip, and spin with 3.2 rad/s. Without a jump a spin also needs a fresh turn of the stick, so a held carve never spins you off a crest. Measured on bumpy 30 % slopes while turning: median 86° off the direction of travel in the air before, 1° after.
-- The hover height changes at a steady pace (up 0.35 m/s, down 1.2 m/s). A sudden step from the low kicking height to riding height used to throw the board about a metre into the air right after the last kick.
+- The hover height changes at a steady pace (up 0.35 m/s, down 1.2 m/s). A sudden step from the low standing height to riding height used to throw the board about a metre into the air right after the start.
 - Flips turn around one level axis across the way the board pointed when the flip began (steering turns that axis for combined tricks), so a take-off from a side slope or a carve no longer tips the flip sideways. While the board is upside down its heading counts as neither a turn (the rider's shoulders stay straight) nor a camera direction (in the air the camera looks along the flight).
-- Kick-off: the push foot drives from 0.3 m ahead to 0.38 m behind, the hips lean 0.2 m out over the edge and never sink below 0.6 m; the drop is smoothed. Before, the hips went from 0.75 m down to 0.22 m and back in a tenth of a second, which looked like a little hop.
 - Boost: once empty it stays off until you let go and have 15 %, or keep holding until it is half full (the bar is dim meanwhile). Its strength fades in over 0.25 s and out over 0.7 s, and motor, field of view, speed lines and sound follow the same curve. Before, holding an empty boost switched it on and off about 7 times a second.
 - Cutting reach: while riding, the edges reach down into any grass from 0.12 m, whatever the slope, so low fell grass and climbs are cut too. In a real jump only grass that reaches up to the board is cut.
 - Camera: the field of view glides to its target (critically damped, at most 9 degrees a second; boost adds 4 degrees, flow nothing). The camera and its look target share one smoothed height, so bumps move the board in the picture instead of the picture. Only real jumps (above 1.6 m) move the camera out.
+
+## Getting going (2026-12-29)
+
+Skimboard style, in `src/board/mount.js` (sequence), `rider.js`/`riderModel.js` (poses) and `poseMount` in `game.js` (board and rider placement). It replaces the kick-off.
+
+- hold: standing still (0.5 s below 0.6 m/s without input, at the start, and after a crash) the rider is on foot with the board on edge at the right hip. The board does not slide away, also on slopes.
+- run: throttle makes the rider run up to 5 m/s in about 0.8 s, the same uphill and with a light touch on the stick. Running does not need the motor.
+- drop (0.3 s): the board shoots forward out of the hand, swings down flat and skims ahead. The hum and the laser start here.
+- leap (0.36 s): the rider jumps, turns a quarter to the sideways stance and lands on the deck; then the motor takes over. The whole start takes about 1.4 s, like the kick-off did.
+- Reverse, jump or pressing down while standing also jumps on. Letting go of the throttle early stops the run; late, it completes the jump.
+- The physics body is the board all along; the run only pushes it, and what you see in the hand is placed from the sequence (at 84 % size in the hand).
+- The run follows the Sprint_Loop clip of Quaternius' Universal Animation Library (CC0): the file holds the right leg, the left is its mirror image half a cycle later, and the body is set down on its lowest foot.

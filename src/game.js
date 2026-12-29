@@ -19,6 +19,7 @@ import { buildRoadGraph, makeRouteGen, buildWildGrid } from './world/routes.js';
 import { Life } from './world/life.js';
 import { musicFrame, musicState } from './audio/music.js';
 import { loadRiderModel } from './board/riderModel.js';
+import { createMount } from './board/mount.js';
 // three-mesh-bvh (MIT): a bounding volume tree on the houses, so the chase camera can ray-test them every frame
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 THREE.BufferGeometry.prototype.computeBoundsTree=computeBoundsTree;THREE.BufferGeometry.prototype.disposeBoundsTree=disposeBoundsTree;
@@ -969,8 +970,37 @@ const visor=new THREE.MeshStandardMaterial({color:0x101418,roughness:0.15,metaln
 const RIDER=createRider({suit:suitMat,skin,helm:helmMat,visor,shoe:new THREE.MeshLambertMaterial({color:0x26282c})});rider.add(RIDER.root);
 // the rider's body (Quaternius, CC0), driven by the skeleton above; the box rider shows until it has loaded
 let riderModel=null;loadRiderModel(RIDER,{suit:suitMat,helm:helmMat,visor}).then(m=>{riderModel=m}).catch(e=>console.warn('rider model',e));
-let leanS=0,latA=0,lastV={h:0,vx:0,vy:0,vz:0},accW=new THREE.Vector3(),_balQ=new THREE.Quaternion(),_ua=new THREE.Vector3(),kickT=-1,touchT=0,safeT=0,safePos=null,stuckT=0;
+let leanS=0,latA=0,lastV={h:0,vx:0,vy:0,vz:0},accW=new THREE.Vector3(),_balQ=new THREE.Quaternion(),_ua=new THREE.Vector3(),mountLand=0,touchT=0,safeT=0,safePos=null,stuckT=0;
 
+// Where the board and the rider are while getting going. Everything is worked out standing upright on the ground
+// just behind the board's place, then turned into the board's own frame, where both groups live.
+const mount=createMount(Phys.RIDE_MIN*0.85),RUN_POSE={w:0,phase:0,legs:0,hold:0,tuck:0};
+const _mP=new THREE.Vector3(),_mQ=new THREE.Quaternion(),_mI=new THREE.Quaternion(),_mE=new THREE.Euler(),_mC=new THREE.Vector3(),_mC2=new THREE.Quaternion(),MOUNT_BACK=0.7;
+const backOnFoot=()=>{mount.set('hold');P.vx=P.vy=P.vz=0};   // put back on the track: standing, board in hand
+function poseMount(){
+  const m=mount;
+  if(state==='garage'||state==='menu'||(m.D===1&&m.R===1)){RUN_POSE.w=RUN_POSE.legs=RUN_POSE.hold=RUN_POSE.tuck=0;
+    rider.position.set(0,0,0);rider.quaternion.identity();parts.position.set(0,0,0);parts.quaternion.identity();parts.scale.setScalar(1);return RUN_POSE}
+  const sm=u=>u*u*(3-2*u),R=sm(m.R),D=sm(m.D),leap=m.state==='leap'||m.state==='drop';
+  RUN_POSE.w=1-R;RUN_POSE.phase=m.phase;RUN_POSE.legs=m.legs;RUN_POSE.hold=1-m.D;RUN_POSE.tuck=Math.sin(Math.PI*m.R)*(leap?1:0.35);
+  const fx=Math.sin(P.h),fz=Math.cos(P.h),gx=P.x-fx*MOUNT_BACK,gz=P.z-fz*MOUNT_BACK;
+  const dg=hAt(gx,gz)-hAt(P.x,P.z);   // the ground under the feet, relative to the ground under the board (which may be a ramp)
+  board.updateMatrixWorld(true);_mI.copy(board.quaternion).invert();
+  _mP.set(gx,P.gy+dg,gz);board.worldToLocal(_mP);
+  _mQ.setFromAxisAngle(_mC.set(0,1,0),P.h).premultiply(_mI);
+  // the board in the hand: on edge beside the right hip, deck toward the body, nose a little up
+  const bob=Math.cos(m.phase*Math.PI*4)*0.03*m.legs;
+  _mC.set(-0.42,0.93+bob,0.12).applyQuaternion(_mQ).add(_mP);
+  _mC2.setFromEuler(_mE.set(-0.14+Math.sin(m.phase*Math.PI*2)*0.05*m.legs,0,-1.42)).premultiply(_mQ);
+  // dropped: it swings down flat and skims ahead, and the rider catches up in the jump
+  // (it shoots forward first and only then swings in, so it passes beside the legs and not through them)
+  const ahead=0.95*(1-R),go=leap?1-(1-m.D)**2:D,swing=leap?sm(clamp((m.D-0.35)/0.65,0,1)):D;
+  parts.position.set(_mC.x*(1-swing),_mC.y*(1-m.D*m.D),_mC.z*(1-go)+ahead*go);
+  parts.quaternion.copy(_mC2).slerp(_mI.identity(),swing);parts.scale.setScalar(0.84+0.16*D);
+  rider.position.copy(_mP).multiplyScalar(1-R);rider.position.y+=Math.sin(Math.PI*m.R)*(leap?0.34:0.1);
+  rider.quaternion.copy(_mQ).slerp(_mI.identity(),R);
+  return RUN_POSE;
+}
 function buildBoard(){
   if(parts){board.remove(parts);parts.traverse(o=>{if(o.isMesh){o.geometry.dispose();(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{if(m.map)m.map.dispose();m.dispose()})}})}
   curShape=SHAPES[cfg.shape];
@@ -1151,7 +1181,7 @@ function placePlayer(){
   const s=W.start,t=W.route[0];
   Object.assign(P,{x:s.x,z:s.z,y:HOVER,vx:0,vz:0,vy:0,h:(typeof s.h==='number'?s.h:Math.atan2(t.x-s.x,t.z-s.z)),boost:1,grounded:true,steerS:0,accS:0});
   P.gy=hAt(P.x,P.z);P.y=P.gy+HOVER;P.q.setFromAxisAngle(new THREE.Vector3(0,1,0),P.h);
-  Phys.placeBoard(P.x,P.z,P.h,curShape,P.gy);safePos={x:P.x,z:P.z,h:P.h};stuckT=0;
+  Phys.placeBoard(P.x,P.z,P.h,curShape,P.gy);safePos={x:P.x,z:P.z,h:P.h};stuckT=0;backOnFoot();
   camH=P.h;camLX=Math.sin(P.h);camLZ=Math.cos(P.h);camY=P.y;camVY=0;camOff=3;camera.position.set(P.x-Math.sin(P.h)*7,P.y+3,P.z-Math.cos(P.h)*7);
   trails.forEach(t=>t.hist.length=0);
   boostEmpty=false;P.boostK=P.bst=0;flow=0;pressT=0;camSp=camAir=camSlope=camPress=0;life.clear();
@@ -1168,15 +1198,13 @@ function physics(dt,inp){
   if(boosting)P.boost=Math.max(0,P.boost-0.34*dt);else P.boost=Math.min(1,P.boost+0.05*dt);
   // cut what the board reaches before the physics stops it
   if(checkCuts(dt))Phys.setPlanarVel(P.vx,P.vz);
-  // kick start: below walking speed the rider pushes with the back foot; then weight control takes over
-  const spNow=Math.hypot(P.vx,P.vz);let kickDv=0;
-  // kick to get going when the forward speed is low (also when gliding backwards, whatever the total speed)
-  const fwdNow=P.vx*Math.sin(P.h)+P.vz*Math.cos(P.h);
-  if(kickT<0&&inp.thr>0&&P.grounded&&fwdNow<Phys.KICK_V&&fwdNow>-1.5)kickT=0;
-  // one push: plant (0.2), drive back until 0.62, swing back up; dv is spread over the push
-  if(kickT>=0){const p0=kickT;kickT+=dt/0.7;
-    if(p0<0.62&&kickT>0.2)kickDv=2.6*(Math.min(kickT,0.62)-Math.max(p0,0.2))/0.42;
-    if(kickT>=1)kickT=(inp.thr>0&&P.grounded&&spNow<Phys.KICK_V)?0:-1}
+  // Getting going: run with the board in the hand, drop it and jump on (board/mount.js)
+  const spNow=Math.hypot(P.vx,P.vz),fwdNow=P.vx*Math.sin(P.h)+P.vz*Math.cos(P.h);
+  const go=mount.step(dt,inp,{grounded:P.grounded,sp:spNow,fwd:fwdNow}),riding=mount.state==='ride';
+  if(go.still&&P.grounded){const k=Math.exp(-70*dt);P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz)}   // standing: the board is in the hand and slides nowhere
+  if(go.event==='step')sfx('land',0.1+0.02*Math.min(5,spNow),1.7);
+  else if(go.event==='drop')sfx('jump',0.3,0.8);
+  else if(go.event==='land'){mountLand=5;sfx('land',0.4,1.15);W.grass.gust(P.x,P.z,0.5)}
   P.thr=inp.thr;P.brake=inp.thr<0&&spNow>1;
   // Recovery: remember safe spots; if the board lies on its side, or is stuck against an obstacle
   // while you throttle, put it back on the last safe spot.
@@ -1187,12 +1215,12 @@ function physics(dt,inp){
     const lying=upY<0.45&&P.y-P.gy<0.8;
     stuckT=lying?stuckT+dt:stuck?stuckT+dt*0.5:Math.max(0,stuckT-dt);
     if(lying&&stuckT>0.6){stuckT=0;startBail('tipped')}
-    else if(stuckT>1.2&&safePos){stuckT=0;kickT=-1;Phys.placeBoard(safePos.x,safePos.z,safePos.h,curShape,hAt(safePos.x,safePos.z));toast('Tillbaka på banan')}}
+    else if(stuckT>1.2&&safePos){stuckT=0;backOnFoot();Phys.placeBoard(safePos.x,safePos.z,safePos.h,curShape,hAt(safePos.x,safePos.z));toast('Tillbaka på banan')}}
   // stiff springs need short steps: split long frames (low frame rate) into substeps
   if(inp.press)pressT+=dt;const charge=Math.min(1,Math.max(0,pressT-0.12)/0.5);if(!inp.press)pressT=0;
   const n=dt>0.019?2:1;let landed=0,landN=0,jumped=false,impact=0;
   for(let k=0;k<n;k++){
-    Phys.stepBoard(dt/n,{thr:inp.thr,steer:inp.steer,flip:!P.grounded&&airT&&airT.armed?inp.thr:0,jump:inp.jump&&k===0,charge,press:!!inp.press,boost:bk,top:curShape.top,bTop:E.bTop,bAcc:E.bAcc,turn:curShape.turn,canCut,kickDv:kickDv/n,kicking:kickT>=0},P);
+    Phys.stepBoard(dt/n,{thr:go.thr,steer:inp.steer,flip:!P.grounded&&airT&&airT.armed?inp.thr:0,jump:inp.jump&&k===0&&riding,charge,press:!!inp.press&&riding,boost:riding?bk:0,top:curShape.top,bTop:E.bTop,bAcc:E.bAcc,turn:curShape.turn,canCut,runDv:go.dv/n,onFoot:!riding},P);
     if(P.landed>landed)landN=P.landN;landed=Math.max(landed,P.landed);jumped=jumped||P.jumped;impact=Math.max(impact,P.impact);
     if(P.cuts.length){for(const o of P.cuts)cutObstacle(o);Phys.setPlanarVel(P.vx,P.vz)}
   }
@@ -1218,7 +1246,7 @@ function physics(dt,inp){
   // Safety net: under the ground (fell through the terrain) or past the map edge, put the board back
   {const gH=hAt(P.x,P.z),out=P.x<W.minX-60||P.x>W.maxX+60||P.z<W.minZ-60||P.z>W.maxZ+60;
     if(P.y<gH-3||out||!isFinite(P.y)){console.warn('hoverklipp: board rescued',{x:+P.x.toFixed(1),y:+P.y.toFixed(1),z:+P.z.toFixed(1),ground:+gH.toFixed(1),place:W.label});
-      const sp=safePos||{x:W.start.x,z:W.start.z,h:P.h};Phys.placeBoard(sp.x,sp.z,sp.h,curShape,hAt(sp.x,sp.z));stuckT=0;kickT=-1;airT=null;toast('Tillbaka på banan')}}
+      const sp=safePos||{x:W.start.x,z:W.start.z,h:P.h};Phys.placeBoard(sp.x,sp.z,sp.h,curShape,hAt(sp.x,sp.z));stuckT=0;backOnFoot();airT=null;toast('Tillbaka på banan')}}
   if(impact>GT.knock&&!bail)startBail('knock '+impact.toFixed(1)+' '+(P.hitKinds||[]).join(','));   // a hard knock (over 11 m/s lost at once) throws you off
   // tricks: integrate rotation while airborne, judge the landing
   // flips only after the throttle has been released once in the air, so holding W over a ramp does not flip you
@@ -1286,7 +1314,7 @@ function startBail(why=''){
   Phys.spawnRagdoll(parts,joints,vel,spin);
   scene.attach(RIDER.root);RIDER.root.position.set(0,0,0);RIDER.root.quaternion.identity();
   bail={t:0,links,pos:new THREE.Vector3(parts[0].p.x,parts[0].p.y,parts[0].p.z),lastHit:0};
-  airT=null;kickT=-1;flow=0;P.boost=Math.max(0,P.boost-0.3);
+  airT=null;mount.set('ride');flow=0;P.boost=Math.max(0,P.boost-0.3);
   shake=Math.min(0.9,shake+0.6);sfx('crash',0.9);sfx('body_fall',0.85);toast('Krasch!',true);
 }
 function updateBail(dt){
@@ -1308,7 +1336,7 @@ function endBail(){
   for(const[side,a2]of[[1,B2.armL],[-1,B2.armR]]){a2.sh.position.set(side*0.26,0.24,0);a2.el.position.set(0,-0.3,0)}
   for(const[side,l]of[[1,B2.legL],[-1,B2.legR]]){l.th.position.set(side*0.11,-0.06,0);l.kn.position.set(0,-0.45,0)}
   for(const k of['spine','chest','neck'])B2[k].quaternion.identity();
-  const sp=safePos||{x:P.x,z:P.z,h:P.h};Phys.placeBoard(sp.x,sp.z,sp.h,curShape,hAt(sp.x,sp.z));camH=sp.h;bail=null;
+  const sp=safePos||{x:P.x,z:P.z,h:P.h};Phys.placeBoard(sp.x,sp.z,sp.h,curShape,hAt(sp.x,sp.z));camH=sp.h;bail=null;backOnFoot();
 }
 
 // ---------- tricks
@@ -2055,19 +2083,21 @@ function frame(t){
   if(dt>0){const k=Math.min(1,10*dt);accW.x+=((P.vx-lastV.vx)/dt-accW.x)*k;accW.y+=((P.vy-lastV.vy)/dt-accW.y)*k;accW.z+=((P.vz-lastV.vz)/dt-accW.z)*k;lastV.vx=P.vx;lastV.vy=P.vy;lastV.vz=P.vz}
   _ua.set(clamp(accW.x,-25,25),clamp(accW.y,-25,25)+9.81,clamp(accW.z,-25,25)).applyQuaternion(_balQ.copy(P.q).invert());
   const balPitch=P.grounded?clamp(_ua.z/Math.max(2,_ua.y),-0.8,0.8):0;
-  const rs=bail?{hand:board.position,reach:0}:RIDER.update({pitch:balPitch,sp,thr:P.thr||0,brake:!!P.brake,press:!!P.press,lean:leanS,yaw:latA,vy:P.vy||0,air:!P.grounded,landed:P.landed||0,kick:kickT,hw:curShape.hw,groundY:-(P.y-P.gy)+0.02,dt});
+  const runPose=poseMount();
+  const rs=bail?{hand:board.position,reach:0}:RIDER.update({pitch:balPitch*mount.R,sp,thr:P.thr||0,brake:!!P.brake,press:!!P.press&&mount.R===1,lean:leanS,yaw:latA,vy:P.vy||0,air:!P.grounded,landed:Math.max(P.landed||0,mountLand),run:runPose,dt});mountLand=0;
   // deep turn at speed: the inner hand brushes through tall grass
   if(playing&&rs.reach>0.5&&sp>7&&P.grounded&&W.n)handBrush(rs.hand,dt);
   cutFlash*=Math.exp(-5*dt);
   edgeMat.emissiveIntensity=(cfg.edge==='laser'?1:0.3)+(active?0.5:0)+cutFlash*0.9;
   glowMat.opacity=(0.45+0.35*Math.min(1,sp/20)+0.1*Math.sin(t*0.012))*0.5;
-  glow2Mat.opacity=(0.12+0.15*Math.min(1,sp/25)+cutFlash*0.1)*0.4;
-  if(laserFX){const pu=0.5+0.5*Math.sin(t*0.025),hot=active?1:0;
+  glow2Mat.opacity=(0.12+0.15*Math.min(1,sp/25)+cutFlash*0.1)*0.4*(parts.scale.x>0.99?1:0);
+  if(laserFX){laserFX.fan1.visible=laserFX.fan2.visible=laserFX.sheet.visible=laserFX.beamL.visible=parts.scale.x>0.99;   // the beams light up when the board is down
+    const pu=0.5+0.5*Math.sin(t*0.025),hot=active?1:0;
     laserFX.fan1.material.opacity=0.35+0.3*pu+0.3*hot+cutFlash*0.3;laserFX.fan2.material.opacity=0.1+0.12*pu+0.15*hot;
     laserFX.sheet.material.opacity=0.18+0.5*Math.min(1,sp/20)+0.3*hot;
     const scan=(t*0.004)%1;laserFX.beamL.position.z=curShape.hl+0.1+scan*(laserFX.sl-0.3);laserFX.beamL.material.opacity=1;}
   updateTrails(sp);
-  shadow.position.set(P.x,P.gy+0.045,P.z);const hs=1/(1+Math.max(0,P.y-P.gy-HOVER)*0.5);shadow.scale.set(hs,1,hs);shadow.material.opacity=0.16*hs;
+  shadow.position.set(P.x,P.gy+0.045,P.z);const hs=1/(1+Math.max(0,P.y-P.gy-HOVER)*0.5);shadow.scale.set(hs,1,hs);shadow.material.opacity=0.16*hs*clamp((parts.scale.x-0.84)/0.16,0,1);
   const nx=W.route[cpIdx];
   updateRingMark(nx);
   // rings always face the player (turn around the vertical), so you can fly through them from any direction
@@ -2142,7 +2172,7 @@ function frame(t){
   showMinimap(state!=='menu'&&state!=='garage'&&!hud.classList.contains('hidden'));
   if(toastT>0){toastT-=dt;if(toastT<=0)$('toast').style.opacity=0}
   mowLevel*=Math.exp(-4*dt);
-  audioFrame((playing||state==='done'||state==='garage')&&!muted,state==='garage'?0:sp,P.bst||0,!!P.grounded,mowLevel,cfg.edge==='laser'&&(playing||state==='garage')&&!muted,!!active&&!muted,dt);
+  audioFrame((playing||state==='done'||state==='garage')&&!muted&&(state==='garage'||mount.D>0.5),state==='garage'?0:sp,P.bst||0,!!P.grounded,mowLevel,cfg.edge==='laser'&&(playing||state==='garage')&&!muted,!!active&&!muted,dt);
 
   musicFrame((playing||state==='done')&&!muted&&music,sp,flow,!!P.grounded);
   {const s=Math.max(sp,0.1);if(sp>1)W.grass.wake(P.x,P.z,P.vx/s,P.vz/s,(playing||state==='done')&&P.y-P.gy<1.5?clamp((sp-3)/18,0,1)*0.9:0);else W.grass.wake(P.x,P.z,fx,fz,0)}
@@ -2151,7 +2181,7 @@ function frame(t){
   if(import.meta.env.DEV&&window.__hkCam)window.__hkCam(camera,board);
   sky.position.copy(camera.position);
   if(state==='menu'||state==='garage')placeSun(state==='garage'?P.x:0,0,state==='garage'?P.z:0);else placeSun(P.x+Math.sin(P.h)*25,P.gy,P.z+Math.cos(P.h)*25);
-  if(riderModel)riderModel.update({kw:RIDER.kw,phase:kickT,groundY:-(P.y-P.gy)+0.02});
+  if(riderModel)riderModel.update(runPose);
   lodTick();
   {const endR=Perf.mark('render');if(POST.on&&!benchLock)POST.render(dt);else renderer.render(scene,camera);endR()}
   Perf.frameEnd(renderer,rawDt);
@@ -2161,7 +2191,7 @@ requestAnimationFrame(frame);
 if(/[?&]perf=1/.test(location.search)){Perf.enableGpu(renderer);Perf.showOverlay(()=>({träd:W&&W.trees?W.trees.length:0,kroppar:Phys.colliderCount(),skugga:shadowLvl,gräs:grassQ,pr:prNow}))}
 document.addEventListener('visibilitychange',()=>{sfxPause(document.hidden)});
 // debugging in development mode
-if(import.meta.env.DEV)window.__hk={P,get W(){return W},get state(){return state},keys,Phys,get shape(){return curShape},cfg,renderer,sun,scene,camera,RIDER,Backend,sfxState,get Net(){return Net},get riderModel(){return riderModel},get flow(){return flow},set flow(v){flow=v},life,musicState,board,startBail,get bail(){return bail},get POST(){return POST},unlockBench(){benchLock=false}};
+if(import.meta.env.DEV)window.__hk={P,mount,get parts(){return parts},get W(){return W},get state(){return state},keys,Phys,get shape(){return curShape},cfg,renderer,sun,scene,camera,RIDER,Backend,sfxState,get Net(){return Net},get riderModel(){return riderModel},get flow(){return flow},set flow(v){flow=v},life,musicState,board,startBail,get bail(){return bail},get POST(){return POST},unlockBench(){benchLock=false}};
 // dev only: benchmark. Builds a saved place from tests/fixtures/<name>.json with fixed settings, renders
 // two fixed views for exact counts, then rides on autopilot along the generated route and records every frame.
 if(import.meta.env.DEV)window.__hkBench=async(name,rideSec=8,steps=480)=>{
