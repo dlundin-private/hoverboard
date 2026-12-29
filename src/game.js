@@ -1132,7 +1132,14 @@ const NOINPUT={thr:0,steer:0,boost:false,jump:false,press:false};
 
 // ---------- the player
 const P={x:0,z:0,y:HOVER,vx:0,vz:0,vy:0,h:0,boost:1,grounded:true,steerS:0,accS:0,gy:0,q:new THREE.Quaternion(),landed:0,jumped:false,impact:0};
-let shake=0,camH=0,camSp=0,camAir=0,camSlope=0,camPress=0,camLX=0,camLZ=1;
+let shake=0,camH=0,camSp=0,camAir=0,camSlope=0,camPress=0,camLX=0,camLZ=1,camY=0,camVY=0,camOff=2.5,fovV=0;
+// The field of view glides to its target like a heavy lens (critically damped, at most 9 degrees a second),
+// so a boost or a bump never makes the picture pump.
+function glideFov(target,dt,w=1.6){
+  if(Math.abs(fovNow-target)>35){fovNow=target;fovV=0}   // another camera (menu, garage): no glide
+  fovV+=((target-fovNow)*w*w-2*w*fovV)*dt;fovV=clamp(fovV,-9,9);fovNow+=fovV*dt;
+  if(Math.abs(camera.fov-fovNow)>0.005){camera.fov=fovNow;camera.updateProjectionMatrix()}
+}
 const calmMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
 // Flow, 0..1: grows with pumping, soft landings, tricks, rings and mowing at speed, fades slowly, and is
 // lost in hard landings, knocks and bails. It drives the music, the life in the wake and a little of the camera;
@@ -1145,7 +1152,7 @@ function placePlayer(){
   Object.assign(P,{x:s.x,z:s.z,y:HOVER,vx:0,vz:0,vy:0,h:(typeof s.h==='number'?s.h:Math.atan2(t.x-s.x,t.z-s.z)),boost:1,grounded:true,steerS:0,accS:0});
   P.gy=hAt(P.x,P.z);P.y=P.gy+HOVER;P.q.setFromAxisAngle(new THREE.Vector3(0,1,0),P.h);
   Phys.placeBoard(P.x,P.z,P.h,curShape,P.gy);safePos={x:P.x,z:P.z,h:P.h};stuckT=0;
-  camH=P.h;camLX=Math.sin(P.h);camLZ=Math.cos(P.h);camera.position.set(P.x-Math.sin(P.h)*7,P.y+3,P.z-Math.cos(P.h)*7);
+  camH=P.h;camLX=Math.sin(P.h);camLZ=Math.cos(P.h);camY=P.y;camVY=0;camOff=3;camera.position.set(P.x-Math.sin(P.h)*7,P.y+3,P.z-Math.cos(P.h)*7);
   trails.forEach(t=>t.hist.length=0);
   boostEmpty=false;P.boostK=P.bst=0;flow=0;pressT=0;camSp=camAir=camSlope=camPress=0;life.clear();
 }
@@ -1379,7 +1386,10 @@ function mow(dt){
   let touched=0,cut=0;
   const agl=P.y-P.gy;
   if(agl<1.4){
-    const laser=cfg.edge==='laser',res=W.grass.cut(P.x,P.z,fx,fz,HW,HL,Math.max(0.12,agl-HOVER+0.35),0.07,active,laser,18);
+    // riding, the edges reach down into any grass, also low fell grass and on climbs (where the board measures higher
+    // over the ground); in a real jump only what reaches up to the board is cut
+    const riding=P.grounded||(!P.trickAir&&agl<1);
+    const laser=cfg.edge==='laser',res=W.grass.cut(P.x,P.z,fx,fz,HW,HL,riding?0.12:Math.max(0.12,agl-0.1),0.07,active,laser,18);
     touched=res.touched;cut=res.cut;
     // clippings thrown out to the side and back, like a mower's discharge chute
     for(let k=0;k<res.pts.length;k+=4){const x=res.pts[k],z=res.pts[k+1],side=res.pts[k+2],h=Math.min(0.7,res.pts[k+3]);
@@ -1413,7 +1423,7 @@ function mow(dt){
   if(W.snowAt&&sp>5&&agl<1&&W.snowAt(P.x,P.z))for(let q=0;q<Math.min(6,sp*0.25);q++){const side=Math.random()<0.5?1:-1;spawn(P.x-fx*HL+fz*side*HW,0.15,P.z-fz*HL-fx*side*HW,fz*side*(1+Math.random()*3)-P.vx*0.15,1+Math.random()*2.5,-fx*side*(1+Math.random()*3)-P.vz*0.15,0.92,0.95,1,6)}
   if(cut){W.cutArea+=cut*GCELL*GCELL;addFlow(cut*0.0009);P.boost=Math.min(1,P.boost+0.0025*cut);const k=Math.max(0.93,1-0.0008*cut);P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz);snip(Math.min(0.35,0.06+cut*0.012));cutFlash=Math.max(cutFlash,1);mowLevel=Math.min(1,mowLevel+cut*0.02)}
   // too slow to cut: tall grass drags, in proportion to how much of the board is in it (gentle enough to reach cutting speed)
-  else if(touched&&!active){const frac=Math.min(1,touched*GCELL*GCELL/(4*HW*HL)),k=Math.exp(-dt*0.7*frac);P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz)}
+  else if(touched&&!active&&W.grass.heightAt(P.x,P.z)>0.35){const frac=Math.min(1,touched*GCELL*GCELL/(4*HW*HL)),k=Math.exp(-dt*0.7*frac);P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz)}
   return active;
 }
 
@@ -2080,7 +2090,7 @@ function frame(t){
     shake*=Math.exp(-6*dt);
     {const hT=!P.grounded&&sp>3?Math.atan2(P.vx,P.vz):P.h;camera.lookAt(P.x+Math.sin(hT)*16,P.y+0.25,P.z+Math.cos(hT)*16)}
     camera.rotateZ(leanS*0.45);
-    const fov=Math.min(100,72+sp*0.7+(P.bst||0)*7);if(Math.abs(fov-fovNow)>0.02){fovNow=fov;camera.fov=fov;camera.updateProjectionMatrix()}
+    camSp+=(sp-camSp)*(1-Math.exp(-1.5*dt));camY=P.y;camVY=0;glideFov(Math.min(98,72+camSp*0.65+(P.bst||0)*4),dt);
   }else if(state==='garage'){
     gOrbit+=dt*0.35;
     camera.position.set(P.x+Math.sin(gOrbit)*4.2,P.y+1.7,P.z+Math.cos(gOrbit)*4.2);camera.lookAt(P.x,P.y-0.55,P.z);
@@ -2090,20 +2100,25 @@ function frame(t){
     const cx=Math.sin(camH),cz=Math.cos(camH),e=v=>1-Math.exp(-v*dt);
     // the camera follows the ride: further out with speed and in the air, up over a downhill and low on a climb,
     // sinking when you press down, always eased so nothing jerks
-    camSp+=(sp-camSp)*e(2.5);camAir+=((!P.grounded&&P.y-P.gy>0.9?1:0)-camAir)*e(P.grounded?4:2);camPress+=((P.press?1:0)-camPress)*e(5);
-    camSlope+=(clamp((P.vy||0)/Math.max(4,sp),-0.6,0.6)-camSlope)*e(2.5);
+    camSp+=(sp-camSp)*e(1.5);camAir+=((P.trickAir&&P.y-P.gy>1.6?1:0)-camAir)*e(1.3);   // only real jumps move it out, not hops
+    // height: follow the general rise and fall of the ride (its smoothed vertical speed), and let bumps move the
+    // board in the picture instead of the picture itself
+    camVY+=(clamp(P.vy||0,-30,30)-camVY)*e(2.2);camY+=camVY*dt;camY+=(P.y-camY)*e(2.6);
+    camY=clamp(camY,P.y-1.6,P.y+1.6);camPress+=((P.press?1:0)-camPress)*e(5);
+    camSlope+=(clamp((P.vy||0)/Math.max(4,sp),-0.6,0.6)-camSlope)*e(0.9);
     const dist=5.1+camSp*0.055+camAir*1.5,hgt=2.2+camSp*0.012+camAir*0.7-camPress*0.3-camSlope*1.5;
-    let tx=P.x-cx*dist,ty=P.y+hgt,tz=P.z-cz*dist,k=1-Math.exp(-7*dt);
+    let tx=P.x-cx*dist,ty=camY+hgt,tz=P.z-cz*dist,k=1-Math.exp(-7*dt);
     // a house between the rider and the camera: move the camera in front of it (fast, so it never shows the inside)
     if(W.houseMesh){camRay.ray.origin.set(P.x,P.y+1.3,P.z);camRay.ray.direction.set(tx-P.x,ty-P.y-1.3,tz-P.z);const L=camRay.ray.direction.length();camRay.ray.direction.multiplyScalar(1/L);camRay.far=L+0.4;
       const hit=camRay.intersectObject(W.houseMesh,false)[0];if(hit){const d=Math.max(0.6,hit.distance-0.4);tx=P.x+camRay.ray.direction.x*d;ty=P.y+1.3+camRay.ray.direction.y*d;tz=P.z+camRay.ray.direction.z*d;k=1-Math.exp(-25*dt)}}
     if(W.heightAt)ty=Math.max(ty,W.heightAt(tx,tz)+0.6);
-    camera.position.x+=(tx-camera.position.x)*k;camera.position.y+=(ty-camera.position.y)*k;camera.position.z+=(tz-camera.position.z)*k;
+    camera.position.x+=(tx-camera.position.x)*k;camera.position.z+=(tz-camera.position.z)*k;
+    camOff+=(clamp(ty-camY,-8,12)-camOff)*k;camera.position.y=camY+camOff;   // height rides on camY, like the look target, so climbs and drops do not tip the view
     shake*=Math.exp(-6*dt);
     camera.position.x+=(Math.random()-0.5)*shake;camera.position.y+=(Math.random()-0.5)*shake;
     {const ax=!P.grounded&&sp>3?P.vx/sp:fx,az=!P.grounded&&sp>3?P.vz/sp:fz;camLX+=(ax-camLX)*e(9);camLZ+=(az-camLZ)*e(9)}   // in the air look along the flight, not along the spinning board
-    camera.lookAt(P.x+camLX*4,P.y+0.9+camSlope*2.5-camAir*0.3,P.z+camLZ*4);if(!calmMotion.matches)camera.rotateZ(leanS*0.1);
-    const fov=Math.min(94,59+camSp*0.85+flow*3+(P.bst||0)*7);if(Math.abs(fov-fovNow)>0.02){fovNow=fov;camera.fov=fov;camera.updateProjectionMatrix()}
+    camera.lookAt(P.x+camLX*4,camY+0.9+camSlope*2.5-camAir*0.3,P.z+camLZ*4);if(!calmMotion.matches)camera.rotateZ(leanS*0.1);
+    glideFov(Math.min(92,59+camSp*0.8+(P.bst||0)*4),dt);
   }
 
   if(state!=='menu'&&state!=='garage'){
