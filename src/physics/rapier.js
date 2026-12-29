@@ -244,6 +244,11 @@ export function setPlanarVel(vx, vz) {
   const v = S.body.linvel(); S.body.setLinvel({ x: vx, y: v.y, z: vz }, true);
 }
 
+/** Holds the board to a spot on the ground (the rider stands with it in the hand); the height is left to the springs. */
+export function holdAt(x, z) {
+  const t = S.body.translation(), v = S.body.linvel(); S.body.setTranslation({ x, y: t.y, z }, true); S.body.setLinvel({ x: 0, y: v.y, z: 0 }, true);
+}
+
 /**
  * One physics step for the board. Returns the state to mirror into the player's P.
  * ctl: {thr, steer, jump, boost (strength 0..1), top (top speed bonus), bTop, turn}

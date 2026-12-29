@@ -6,8 +6,8 @@ Decided 2026-12-29: the theme of the game is biodiversity. The world is a monocu
 
 ## The loop
 1. **Load.** Nothing is chosen while riding. Stop, so the rider takes the board in the hand, and press E (or the button) to load a seed capsule under the board. Only then the choice of species comes up. Riding off closes it. Braking to a standstill ends with stepping off the board (elsewhere it starts to back up); let go of the brake and press again to back up.
-2. **Mow and sow in one go.** The board always mows, a 3.4 m strip on the grass field. With sowing on it also sows behind itself. E (or the button) turns sowing on and off; there is no mode to switch between. Seeds only take on mown ground. Small plants land in the strip; bushes and trees land beside it, so the track stays open.
-3. **It grows** in 5-9 s (flowers), 12-16 s (bushes) or 26-40 s (trees). A grown tree is solid and can be felled at speed like any other tree; mowing cuts bushes; flowers survive.
+2. **Mow and sow in one go.** The board always mows, exactly as wide as the board. With sowing on it also sows behind itself. E (or the button) turns sowing on and off; there is no mode to switch between. Seeds only take on mown ground. Small plants land in the strip; bushes and trees land beside it, so the track stays open.
+3. **It grows** in 5-9 s (flowers), 12-16 s (bushes) or 26-40 s (trees). A grown tree is solid and can be felled at speed like any other tree. The blades cut what is sown too: flowers and saplings under the board, and bushes at bush speed. What disappears no longer counts, so ride beside a strip you want to keep.
 4. **It spreads.** Where three or more species are established, plants seed themselves nearby, also into tall grass, but only into plots the player has begun. Bushes and trees never seed themselves next to a mown track.
 5. **New species** open as the points rise.
 

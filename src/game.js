@@ -53,7 +53,12 @@ renderer.setPixelRatio(prNow);
 renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;
 renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 const scene=new THREE.Scene();
-const SKY_TOP=new THREE.Color(0x3f7fc8),SKY_HOR=new THREE.Color(0xd6e2e6),SUN_DIR=new THREE.Vector3(60,48,38).normalize();
+const SKY_TOP=new THREE.Color(0x3f7fc8),SKY_HOR=new THREE.Color(0xd6e2e6),SUN_DIR=new THREE.Vector3(0.5,0.42,0.76).normalize();
+// There is one sun: a fixed point in the sky. The disc you see, the light, every shadow and the glow through the
+// grass all come from this direction, so shadows always point straight away from the sun.
+// Shadows fade out toward the edge of the shadow map instead of ending at a line that moves with the player.
+THREE.ShaderChunk.shadowmap_pars_fragment=THREE.ShaderChunk.shadowmap_pars_fragment.replace(/(float getShadow\([\s\S]*?)return mix\( 1\.0, shadow, shadowIntensity \);/g,
+  '$1vec2 hkE=abs(shadowCoord.xy-0.5)*2.0;return mix(1.0,shadow,shadowIntensity*(1.0-smoothstep(0.75,0.97,max(hkE.x,hkE.y))));');
 scene.background=SKY_HOR.clone();
 scene.fog=new THREE.Fog(SKY_HOR.clone(),70,240);
 // Snowy places: a clearly blue sky and haze, so white mountains stand out against it
@@ -62,7 +67,7 @@ function setAtmo(snowy){SKY_HOR.setHex(snowy?0x9cb9d6:0xd6e2e6);SKY_TOP.setHex(s
 const sky=new THREE.Mesh(new THREE.SphereGeometry(300,32,16),new THREE.ShaderMaterial({
   uniforms:{top:{value:SKY_TOP},hor:{value:SKY_HOR},sun:{value:SUN_DIR}},
   vertexShader:'varying vec3 vD;void main(){vD=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
-  fragmentShader:'uniform vec3 top;uniform vec3 hor;uniform vec3 sun;varying vec3 vD;void main(){float h=max(vD.y,0.0);vec3 c=mix(hor,top,pow(h,0.5));float s=max(dot(vD,sun),0.0);c+=vec3(1.0,0.92,0.75)*(pow(s,900.0)*8.0+pow(s,12.0)*0.18);gl_FragColor=vec4(c,1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}',
+  fragmentShader:'uniform vec3 top;uniform vec3 hor;uniform vec3 sun;varying vec3 vD;void main(){vec3 d=normalize(vD);float h=max(d.y,0.0);vec3 c=mix(hor,top,pow(h,0.5));float s=max(dot(d,sun),0.0);c+=vec3(1.0,0.92,0.75)*(smoothstep(0.99925,0.99955,s)*6.0+pow(s,350.0)*0.9+pow(s,24.0)*0.28);gl_FragColor=vec4(c,1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}',
   side:THREE.BackSide,depthWrite:false,depthTest:false,fog:false}));
 sky.renderOrder=-1;sky.frustumCulled=false;scene.add(sky);
 const camera=new THREE.PerspectiveCamera(62,1,0.08,260);
@@ -82,14 +87,19 @@ function drawSpeedFx(w,h){const c=document.getElementById('speedfx');if(!c||!c.g
 window.addEventListener('resize',resize);resize();
 scene.add(new THREE.HemisphereLight(0xc6dcf2,0x4a5a30,1.1));
 const sun=new THREE.DirectionalLight(0xffe4bc,3.7);sun.castShadow=true;
-{const SH=window.matchMedia('(pointer:coarse)').matches?1024:2048;sun.shadow.mapSize.set(SH,SH);const sc=sun.shadow.camera;sc.left=-60;sc.right=60;sc.top=60;sc.bottom=-60;sc.near=1;sc.far=400;sun.shadow.bias=-0.0004;sun.shadow.normalBias=0.05}
+// 80 x 80 m around the player: 2.6 cm per texel on a computer and 5 cm on a phone, fine enough for legs and arms
+const SHADOW_R=40,SHADOW_PX=window.matchMedia('(pointer:coarse)').matches?[1024,1536]:[1536,3072];   // pixels at shadow level 1 and 2
+{const SH=SHADOW_PX[1];sun.shadow.mapSize.set(SH,SH);const sc=sun.shadow.camera;sc.left=-SHADOW_R;sc.right=SHADOW_R;sc.top=SHADOW_R;sc.bottom=-SHADOW_R;sc.near=1;sc.far=400;sun.shadow.bias=-0.0001;sun.shadow.normalBias=0.025}
 scene.add(sun,sun.target);
 // the shadow follows the player; move in whole texels so the edges do not shimmer
-function placeSun(x,y,z){const t=120/sun.shadow.mapSize.x;x=Math.round(x/t)*t;z=Math.round(z/t)*t;sun.target.position.set(x,y,z);sun.position.set(x+SUN_DIR.x*180,y+SUN_DIR.y*180,z+SUN_DIR.z*180)}
+// The shadow map follows the player, but only in whole texels as seen from the sun; otherwise every shadow edge crawls.
+const SUN_R=new THREE.Vector3(0,1,0).cross(SUN_DIR).normalize(),SUN_U=SUN_DIR.clone().cross(SUN_R),_sp=new THREE.Vector3();
+function placeSun(x,y,z){const t=2*SHADOW_R/sun.shadow.mapSize.x,p=_sp.set(x,y,z),a=p.dot(SUN_R),b=p.dot(SUN_U);p.addScaledVector(SUN_R,Math.round(a/t)*t-a).addScaledVector(SUN_U,Math.round(b/t)*t-b);
+  sun.target.position.copy(p);sun.position.copy(p).addScaledVector(SUN_DIR,180)}
 placeSun(0,0,0);
-// shadow quality is lowered and raised by the adaptive quality: 0 = off, 1 = 1024, 2 = 2048
-const SHADOW_MAX=window.matchMedia('(pointer:coarse)').matches?1:2;let shadowLvl=SHADOW_MAX;
-function setShadowLvl(l){shadowLvl=l;sun.castShadow=l>0;if(l>0){const n=l===2?2048:1024;if(sun.shadow.mapSize.x!==n){sun.shadow.mapSize.set(n,n);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null}}}}
+// shadow quality is lowered and raised by the adaptive quality: 1 or 2, see SHADOW_PX; 0 = off
+const SHADOW_MAX=2;let shadowLvl=SHADOW_MAX;
+function setShadowLvl(l){shadowLvl=l;sun.castShadow=l>0;if(l>0){const n=SHADOW_PX[l-1];if(sun.shadow.mapSize.x!==n){sun.shadow.mapSize.set(n,n);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null}}}}
 
 // ---------- constants
 // grass density level 0..2, lowered by the adaptive quality on slow devices
@@ -494,7 +504,7 @@ function ecoEvent(type,d){
 let sowOk=0;
 function sowing(dt,sp,fx,fz,agl){
   sowOk=Math.max(0,sowOk-dt);if(agl>1.4||sp<1.5||mount.R<1)return;
-  const e=W.eco,n=e.sowAt(P.x-fx*0.9,P.z-fz*0.9,fx,fz,sp*dt);
+  const e=W.eco,n=e.sowAt(P.x-fx*0.9,P.z-fz*0.9,fx,fz,sp*dt,curShape.hw);
   if(n<=0)return;sowOk=0.5;
   tmpC.set(PLANTS[e.sel].col);for(let q=0;q<Math.min(6,2*n);q++)spawn(P.x-fx*1.1+(Math.random()-0.5),0.35+agl*0.3,P.z-fz*1.1+(Math.random()-0.5),P.vx*0.35+(Math.random()-0.5)*4,1+Math.random()*1.6,P.vz*0.35+(Math.random()-0.5)*4,tmpC.r,tmpC.g,tmpC.b);
   addFlow(n*0.004);P.boost=Math.min(1,P.boost+0.006*n);
@@ -521,6 +531,9 @@ function renderCap(){
   $('capName').textContent=p.name;$('capInfo').textContent={flower:'Blomma eller ört',bush:'Buske',tree:'Träd'}[p.kind]+(next?'. Nästa art vid '+next.need+' poäng':'');
   $('capsules').classList.remove('hidden');
 }
+// the handle on the deck, between the feet: a low loop the hand closes around when the board is carried
+const handle=new THREE.Group();{const m=new THREE.MeshStandardMaterial({color:0x20262b,roughness:0.7}),bar=new THREE.Mesh(new THREE.CapsuleGeometry(0.016,0.17,3,8).rotateX(Math.PI/2),m);handle.add(bar);
+  for(const z of[-0.085,0.085]){const p=new THREE.Mesh(new THREE.CylinderGeometry(0.014,0.018,0.06,6).translate(0,-0.03,0),m);p.position.z=z;handle.add(p)}handle.position.y=0.11}
 // the capsule goes into a slot under the board, where the seeds fall out
 const capMesh=new THREE.Mesh(new THREE.CapsuleGeometry(0.075,0.2,4,10).rotateX(Math.PI/2),new THREE.MeshStandardMaterial({roughness:0.25,emissiveIntensity:0.45})),capSlot=new THREE.Group();
 {const rim=new THREE.Mesh(new THREE.CapsuleGeometry(0.11,0.2,3,10).rotateX(Math.PI/2).scale(1,0.25,1),new THREE.MeshStandardMaterial({color:0x20262b,roughness:0.6}));capSlot.add(rim,capMesh);capSlot.position.y=-0.09}
@@ -1063,7 +1076,7 @@ let leanS=0,latA=0,lastV={h:0,vx:0,vy:0,vz:0},accW=new THREE.Vector3(),_balQ=new
 // just behind the board's place, then turned into the board's own frame, where both groups live.
 const mount=createMount(Phys.RIDE_MIN*0.85),RUN_POSE={w:0,phase:0,legs:0,hold:0,tuck:0};
 const _mP=new THREE.Vector3(),_mQ=new THREE.Quaternion(),_mI=new THREE.Quaternion(),_mE=new THREE.Euler(),_mC=new THREE.Vector3(),_mC2=new THREE.Quaternion(),MOUNT_BACK=0.7;
-const backOnFoot=()=>{mount.set('hold');P.vx=P.vy=P.vz=0};   // put back on the track: standing, board in hand
+const backOnFoot=()=>{standAt=null;mount.set('hold');P.vx=P.vy=P.vz=0};   // put back on the track: standing, board in hand
 function poseMount(){
   const m=mount;
   if(state==='garage'||state==='menu'||(m.D===1&&m.R===1)){RUN_POSE.w=RUN_POSE.legs=RUN_POSE.hold=RUN_POSE.tuck=0;
@@ -1088,8 +1101,15 @@ function poseMount(){
   rider.quaternion.copy(_mQ).slerp(_mI.identity(),R);
   return RUN_POSE;
 }
+// The board hangs from the hand: once the body has its pose, the board is moved so its handle lies in the palm.
+const _hA=new THREE.Vector3(),_hB=new THREE.Vector3();
+function gripBoard(){
+  if(!riderModel||RUN_POSE.w===0||bail)return;const k=(1-mount.D)**2;if(k<0.001)return;
+  board.updateMatrixWorld(true);riderModel.palm(_hA);handle.getWorldPosition(_hB);
+  board.worldToLocal(_hA);board.worldToLocal(_hB);parts.position.addScaledVector(_hA.sub(_hB),k);parts.updateMatrixWorld(true);
+}
 function buildBoard(){
-  if(parts){parts.remove(capSlot);board.remove(parts);parts.traverse(o=>{if(o.isMesh){o.geometry.dispose();(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{if(m.map)m.map.dispose();m.dispose()})}})}
+  if(parts){parts.remove(capSlot,handle);board.remove(parts);parts.traverse(o=>{if(o.isMesh){o.geometry.dispose();(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{if(m.map)m.map.dispose();m.dispose()})}})}
   curShape=SHAPES[cfg.shape];
   const shape=curShape.make();
   const geo=new THREE.ExtrudeGeometry(shape,{depth:0.07,bevelEnabled:true,bevelThickness:0.025,bevelSize:0.04,bevelSegments:3,curveSegments:32});
@@ -1129,7 +1149,7 @@ function buildBoard(){
     beamL.position.set(0,0.01,curShape.hl+sl-0.15);parts.add(beamL);
     laserFX={fan1,fan2,sheet,beamL,sl};
   }else laserFX=null;
-  parts.add(capSlot);board.add(parts);board.traverse(o=>{if(o.isMesh){o.castShadow=true}});
+  parts.add(capSlot,handle);board.add(parts);board.traverse(o=>{if(o.isMesh)o.castShadow=!o.material.transparent});   // light and glow cast no shadow
   suitMat.color.setHex(cfg.suit);helmMat.color.setHex(cfg.blade);
   trailMat.color.setHex(0xffffff);trailCol.setHex(cfg.blade);
 }
@@ -1271,12 +1291,13 @@ function placePlayer(){
   const s=W.start,t=W.route[0];
   Object.assign(P,{x:s.x,z:s.z,y:HOVER,vx:0,vz:0,vy:0,h:(typeof s.h==='number'?s.h:Math.atan2(t.x-s.x,t.z-s.z)),boost:1,grounded:true,steerS:0,accS:0});
   P.gy=hAt(P.x,P.z);P.y=P.gy+HOVER;P.q.setFromAxisAngle(new THREE.Vector3(0,1,0),P.h);
-  Phys.placeBoard(P.x,P.z,P.h,curShape,P.gy);safePos={x:P.x,z:P.z,h:P.h};stuckT=0;backOnFoot();
+  standAt=null;Phys.placeBoard(P.x,P.z,P.h,curShape,P.gy);safePos={x:P.x,z:P.z,h:P.h};stuckT=0;backOnFoot();
   camH=P.h;camLX=Math.sin(P.h);camLZ=Math.cos(P.h);camY=P.y;camVY=0;camOff=3;camera.position.set(P.x-Math.sin(P.h)*7,P.y+3,P.z-Math.cos(P.h)*7);
   trails.forEach(t=>t.hist.length=0);
   boostEmpty=false;P.boostK=P.bst=0;flow=0;pressT=0;camSp=camAir=camSlope=camPress=0;life.clear();
 }
 function bump(v){if(v<2)return;shake=Math.min(0.6,shake+v*0.03);sfx('land',Math.min(1,v*0.09),0.9+Math.random()*0.2,80)}
+let standAt=null;   // where the rider stands: held to the spot, also on a slope
 function physics(dt,inp){
   // An empty boost stays off until it is worth using again: let go and have 15 %, or keep holding until it is
   // half full. The strength (boostK) fades in and out, and the motor, view and sound all follow it.
@@ -1291,7 +1312,7 @@ function physics(dt,inp){
   // Getting going: run with the board in the hand, drop it and jump on (board/mount.js)
   const spNow=Math.hypot(P.vx,P.vz),fwdNow=P.vx*Math.sin(P.h)+P.vz*Math.cos(P.h);
   const go=mount.step(dt,inp,{grounded:P.grounded,sp:spNow,fwd:fwdNow,stop:!!W.eco}),riding=mount.state==='ride';
-  if(go.still&&P.grounded){const k=Math.exp(-70*dt);P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz)}   // standing: the board is in the hand and slides nowhere
+  if(go.still&&P.grounded){const k=Math.exp(-70*dt);P.vx*=k;P.vz*=k;if(spNow<0.5){if(!standAt)standAt={x:P.x,z:P.z};P.vx=P.vz=0;Phys.holdAt(standAt.x,standAt.z)}else Phys.setPlanarVel(P.vx,P.vz)}else standAt=null;   // standing: the board is in the hand and slides nowhere
   if(go.event==='step')sfx('land',0.1+0.02*Math.min(5,spNow),1.7);
   else if(go.event==='drop')sfx('jump',0.3,0.8);
   else if(go.event==='land'){mountLand=5;sfx('land',0.4,1.15);W.grass.gust(P.x,P.z,0.5)}
@@ -1503,15 +1524,16 @@ function mow(dt){
   const fx=Math.sin(P.h),fz=Math.cos(P.h),HW=curShape.hw,HL=curShape.hl+0.04,R0=Math.hypot(HW,HL);
   let touched=0,cut=0;
   const agl=P.y-P.gy,eco=W.eco;
-  // on the grass field the board mows a wider strip, with room for what is sown in it; it gives and costs as much as a normal one
-  const wide=eco?1.7:HW,wk=HW/wide;
   if(agl<1.4){
     // riding, the edges reach down into any grass, also low fell grass and on climbs (where the board measures higher
     // over the ground); in a real jump only what reaches up to the board is cut
     const riding=P.grounded||(!P.trickAir&&agl<1);
-    const laser=cfg.edge==='laser',res=W.grass.cut(P.x,P.z,fx,fz,wide,HL,riding?0.12:Math.max(0.12,agl-0.1),0.07,active,laser,18);
-    touched=res.touched*wk;cut=res.cut*wk;if(eco&&res.cut)eco.dirty=true;
-    if(eco&&sp>=TIER.bush)eco.cutBushes(P.x,P.z,0.8,q=>{burst(q.x,0.5,q.z,30,0x4a8a3a,0.8,0.45);sfx('bush',0.7,1.05,60);W.cut.bush++});
+    const laser=cfg.edge==='laser',res=W.grass.cut(P.x,P.z,fx,fz,HW,HL,riding?0.12:Math.max(0.12,agl-0.1),0.07,active,laser,18);
+    touched=res.touched;cut=res.cut;if(eco&&res.cut)eco.dirty=true;
+    // the blades do not tell what was sown from what was not
+    if(eco&&active&&(riding||agl<0.9))eco.cutPlants(P.x,P.z,fx,fz,HW,HL,sp>=TIER.bush,(q,pl)=>{
+      if(pl.kind!=='flower'){burst(q.x,0.5,q.z,30,0x4a8a3a,0.8,0.45);sfx('bush',0.7,1.05,60);W.cut.bush++;return}
+      tmpC.set(pl.col);for(let k=0;k<4;k++)spawn(q.x,0.3+Math.random()*0.3,q.z,(Math.random()-0.5)*4+P.vx*0.35,1.5+Math.random()*2.5,(Math.random()-0.5)*4+P.vz*0.35,tmpC.r,tmpC.g,tmpC.b);snip(0.16)});
     // clippings thrown out to the side and back, like a mower's discharge chute
     for(let k=0;k<res.pts.length;k+=4){const x=res.pts[k],z=res.pts[k+1],side=res.pts[k+2],h=Math.min(0.7,res.pts[k+3]);
       for(let q=0;q<5;q++){const v=1.5+Math.random()*5;
@@ -1543,7 +1565,7 @@ function mow(dt){
   if(eco&&eco.sow)sowing(dt,sp,fx,fz,agl);   // the blades in front, the seeds behind
   // riding on snow throws powder
   if(W.snowAt&&sp>5&&agl<1&&W.snowAt(P.x,P.z))for(let q=0;q<Math.min(6,sp*0.25);q++){const side=Math.random()<0.5?1:-1;spawn(P.x-fx*HL+fz*side*HW,0.15,P.z-fz*HL-fx*side*HW,fz*side*(1+Math.random()*3)-P.vx*0.15,1+Math.random()*2.5,-fx*side*(1+Math.random()*3)-P.vz*0.15,0.92,0.95,1,6)}
-  if(cut){W.cutArea+=cut/wk*GCELL*GCELL;addFlow(cut*0.0009);P.boost=Math.min(1,P.boost+0.0025*cut);const k=Math.max(0.93,1-0.0008*cut);P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz);snip(Math.min(0.35,0.06+cut*0.012));cutFlash=Math.max(cutFlash,1);mowLevel=Math.min(1,mowLevel+cut*0.02)}
+  if(cut){W.cutArea+=cut*GCELL*GCELL;addFlow(cut*0.0009);P.boost=Math.min(1,P.boost+0.0025*cut);const k=Math.max(0.93,1-0.0008*cut);P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz);snip(Math.min(0.35,0.06+cut*0.012));cutFlash=Math.max(cutFlash,1);mowLevel=Math.min(1,mowLevel+cut*0.02)}
   // too slow to cut: tall grass drags, in proportion to how much of the board is in it (gentle enough to reach cutting speed)
   else if(touched&&!active&&W.grass.heightAt(P.x,P.z)>0.35){const frac=Math.min(1,touched*GCELL*GCELL/(4*HW*HL)),k=Math.exp(-dt*0.7*frac);P.vx*=k;P.vz*=k;Phys.setPlanarVel(P.vx,P.vz)}
   return active;
@@ -2140,7 +2162,7 @@ function frame(t){
   perf.acc+=rawDt;perf.n++;perf.win+=rawDt;
   if(perf.win>=0.5){const avg=perf.acc/perf.n;perf.fps=Math.round(1/avg);perf.acc=0;perf.n=0;perf.win=0;
     if(state==='menu'||benchLock){perf.good=0}
-    else if(avg>1/52){perf.good=0;if(POST.on&&t-postT>8000){POST.set(false);postT=t}else if(shadowLvl>0)setShadowLvl(shadowLvl-1);else if(grassQ>0)setGrassQ(grassQ-1);else if(prNow>PR_FLOOR){prNow=Math.max(PR_FLOOR,prNow-0.25);renderer.setPixelRatio(prNow);resize()}}
+    else if(avg>1/52){perf.good=0;if(POST.on&&t-postT>8000){POST.set(false);postT=t}else if(shadowLvl>1)setShadowLvl(shadowLvl-1);else if(grassQ>0)setGrassQ(grassQ-1);else if(prNow>PR_FLOOR){prNow=Math.max(PR_FLOOR,prNow-0.25);renderer.setPixelRatio(prNow);resize()}}
     else if(avg<1/57.5){perf.good++;if(perf.good>=8){perf.good=0;if(prNow<PR_CAP){prNow=Math.min(PR_CAP,prNow+0.25);renderer.setPixelRatio(prNow);resize()}else if(grassQ<GRASS_QMAX)setGrassQ(grassQ+1);else if(shadowLvl<SHADOW_MAX)setShadowLvl(shadowLvl+1);else if(POST_OK&&!POST.on&&t-postT>8000){POST.set(true);postT=t}}}
     else perf.good=0;
     if(showFps)$('fps').textContent=perf.fps+' fps';}
@@ -2200,7 +2222,7 @@ function frame(t){
     laserFX.sheet.material.opacity=0.18+0.5*Math.min(1,sp/20)+0.3*hot;
     const scan=(t*0.004)%1;laserFX.beamL.position.z=curShape.hl+0.1+scan*(laserFX.sl-0.3);laserFX.beamL.material.opacity=1;}
   updateTrails(sp);
-  shadow.position.set(P.x,P.gy+0.045,P.z);const hs=1/(1+Math.max(0,P.y-P.gy-HOVER)*0.5);shadow.scale.set(hs,1,hs);shadow.material.opacity=0.16*hs*clamp((parts.scale.x-0.84)/0.16,0,1);
+  shadow.position.set(P.x,P.gy+0.045,P.z);const hs=1/(1+Math.max(0,P.y-P.gy-HOVER)*0.5);shadow.scale.set(hs,1,hs);shadow.visible=!sun.castShadow;shadow.material.opacity=0.16*hs*clamp((parts.scale.x-0.84)/0.16,0,1);
   const nx=W.route[cpIdx];
   updateRingMark(nx);
   // rings always face the player (turn around the vertical), so you can fly through them from any direction
@@ -2287,11 +2309,12 @@ function frame(t){
   if(W.eco){const e=W.eco;e.update(dt,P,state==='free'&&P.y-P.gy<1.3?Math.min(1,sp/8):0);if(playing){flyT-=dt;const pl=e.plotAt(P.x,P.z);if(flyT<=0&&pl>=0&&e.kinds[pl]>2){flyT=2.5/e.kinds[pl]+Math.random();const a=P.h+(Math.random()-0.5)*2,d=6+Math.random()*12,x=P.x+Math.sin(a)*d,z=P.z+Math.cos(a)*d;life.butterfly(x,hAt(x,z)+0.6,z,(Math.random()-0.5)*3,(Math.random()-0.5)*3)}}}
   capFrame(dt);
   life.update(t/1000,renderer.domElement.height);
+  {const c=mount.D>0.6&&!bail?Math.max(0.03,P.y-P.gy-0.12):9;W.grass.under(P.x,P.z,fx,fz,curShape.hw+0.12,curShape.hl+0.12,c);if(W.eco)W.eco.u.uB.value.w=c}
   if(W.grass)W.grass.update(camera.position,t/1000,SUN_DIR);
   if(import.meta.env.DEV&&window.__hkCam)window.__hkCam(camera,board);
   sky.position.copy(camera.position);
-  if(state==='menu'||state==='garage')placeSun(state==='garage'?P.x:0,0,state==='garage'?P.z:0);else placeSun(P.x+Math.sin(P.h)*25,P.gy,P.z+Math.cos(P.h)*25);
-  if(riderModel)riderModel.update(runPose);
+  if(state==='menu'||state==='garage')placeSun(state==='garage'?P.x:0,0,state==='garage'?P.z:0);else placeSun(P.x+Math.sin(P.h)*22,P.gy,P.z+Math.cos(P.h)*22);
+  if(riderModel){riderModel.update(runPose);gripBoard()}
   lodTick();
   {const endR=Perf.mark('render');if(POST.on&&!benchLock)POST.render(dt);else renderer.render(scene,camera);endR()}
   Perf.frameEnd(renderer,rawDt);

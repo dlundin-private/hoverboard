@@ -24,9 +24,9 @@ export function createMount(rideMin) {     // rideMin: below this speed (m/s) th
     if (inp.thr >= 0) m.wait = false;
     if (m.state === 'ride') {
       m.D = m.R = 1; if (b.fwd > 1.5) m.fast = true;
-      m.idle = b.grounded && b.sp < 0.6 && !inp.thr && !inp.press && !inp.jump ? m.idle + dt : 0;
+      m.idle = b.grounded && b.sp < 1.2 && !inp.thr && !inp.press && !inp.jump ? m.idle + dt : 0;
       if (inp.thr > 0 && b.grounded && b.fwd < rideMin && b.fwd > -1.5) { m.state = 'run'; m.runT = 0; }
-      else if (m.idle > 0.5) m.state = 'hold';
+      else if (m.idle > 0.35) m.state = 'hold';
       else if (b.stop && m.fast && inp.thr < 0 && b.grounded && b.fwd < 0.9 && b.sp < 1.5) { m.state = 'hold'; m.wait = true; m.fast = false; m.idle = 0; }
       else return out;
     }

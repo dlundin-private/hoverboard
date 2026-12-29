@@ -36,6 +36,7 @@ uniform sampler2D uMask; uniform vec4 uMaskB;      // minX, minZ, 1/width_m, 1/d
 uniform sampler2D uTer; uniform vec4 uTerB; uniform vec2 uTerN; uniform float uHasTer;
 uniform vec3 uCam; uniform float uTime; uniform float uN; uniform float uSp;
 uniform float uR0; uniform float uR1; uniform float uWidth; uniform vec3 uSun; uniform float uDry;
+uniform vec4 uBoard; uniform vec3 uBoardS;   // the board: x,z and direction; half width, half length, height of its underside
 uniform vec4 uWake; uniform float uWakeA; uniform vec4 uGust;   // wake: board x,z and direction, strength; gust: x,z, radius, strength
 varying vec3 vGCol; varying float vGT;
 float gh(vec2 p){ vec3 q=fract(vec3(p.xyx)*0.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
@@ -78,6 +79,9 @@ function bladeMaterial(uniforms, kind) {
         ${near ? 'fade=1.0-smoothstep(uR1-6.0,uR1,dist);' : ''}
         ${kind === 'f' ? 'fade=smoothstep(uR0-4.0,uR0,dist)*(1.0-smoothstep(uR1-30.0,uR1,dist));' : ''}
         h*=fade;
+        // blades under the board are pressed down and never stick up through it
+        { vec2 q=bp-uBoard.xy; float al=dot(q,uBoard.zw), ac=q.x*uBoard.w-q.y*uBoard.z, e=max(abs(ac)-uBoardS.x,abs(al)-uBoardS.y);
+          h=mix(min(h,uBoardS.z),h,smoothstep(0.0,0.45,e)); }
         float cutLawn=step(m.r,0.09);              // short, freshly mown lawn
         float yaw=gh(cid+7.7)*6.2831;
         float clumpLean=vnoise(bp*0.2+5.0)*6.2831;   // tufts lean together
@@ -171,7 +175,7 @@ export class GrassField {
       uTer: { value: terTex }, uTerB: { value: new THREE.Vector4(ter ? ter.x0 : 0, ter ? ter.z0 : 0, ter ? ter.s : 1, 0) },
       uTerN: { value: new THREE.Vector2(ter ? ter.nx : 1, ter ? ter.nz : 1) }, uHasTer: { value: ter ? 1 : 0 },
       uCam: { value: new THREE.Vector3() }, uTime: { value: 0 }, uSun: { value: new THREE.Vector3(0, 1, 0) }, uDry: { value: 0 },
-      uWake: { value: new THREE.Vector4(0, 0, 0, 1) }, uWakeA: { value: 0 }, uGust: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uWake: { value: new THREE.Vector4(0, 0, 0, 1) }, uWakeA: { value: 0 }, uBoard: { value: new THREE.Vector4(0, 0, 0, 1) }, uBoardS: { value: new THREE.Vector3(0, 0, 9) }, uGust: { value: new THREE.Vector4(0, 0, 0, 0) },
     };
     this.gustT = 9; this.gustA = 0; this.lastT = 0;
     this.meshes = [];
@@ -291,6 +295,8 @@ export class GrassField {
     this.quality = quality;
   }
 
+  /** The board this frame: position, direction (unit), half width and length, height of its underside over the ground. */
+  under(x, z, dx, dz, hw, hl, y) { this.uniforms.uBoard.value.set(x, z, dx, dz); this.uniforms.uBoardS.value.set(hw, hl, y); }
   /** The board's wake this frame: position, travel direction (unit) and strength 0..1. */
   wake(x, z, dx, dz, a) { this.uniforms.uWake.value.set(x, z, dx, dz); this.uniforms.uWakeA.value = a; }
   /** Starts a ring of bending grass at (x,z). */

@@ -30,6 +30,7 @@ function plantMaterial(uT) {
         float k=position.y*g; transformed.x+=(sin(uT*1.5+aAt.x*0.4)+0.5*sin(uT*2.7+aAt.z*0.7))*0.06*k; transformed.z+=cos(uT*1.2+aAt.z*0.4)*0.05*k;
         // plants bow aside when the board passes over
         vec2 w=aAt.xz-uB.xy; float near=1.0-smoothstep(0.6,2.4,length(w)); transformed.xz+=normalize(w+0.001)*near*uB.z*k*0.9; transformed.y*=1.0-near*uB.z*0.55;
+        transformed.y=mix(min(transformed.y,uB.w),transformed.y,smoothstep(0.9,1.5,length(w)));   // never up through the board
         transformed+=aAt.xyz;`);
     sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal=normalize(vNormal);');
   };
@@ -88,11 +89,11 @@ export class Eco {
   mown(x, z) { const k = this.grass.idx(x, z); if (k < 0) return false; const v = this.grass.data[k * 4]; return v > 0 && v <= MOWN; }
 
   /** Opens the ground (mows it) in a small circle and paints it with the plant's colour for the view from afar. */
-  open_(x, z, r, sp) {
+  open_(x, z, r, sp, mow = true) {
     const G = this.grass, n = Math.ceil(r / CELL), i0 = Math.floor((x - G.x0) / CELL), j0 = Math.floor((z - G.z0) / CELL);
     for (let j = j0 - n; j <= j0 + n; j++) for (let i = i0 - n; i <= i0 + n; i++) {
       if (i < 0 || j < 0 || i >= G.w || j >= G.h || Math.hypot(i - i0, j - j0) * CELL > r) continue;
-      const k = (j * G.w + i) * 4; if (!G.data[k]) continue;
+      const k = (j * G.w + i) * 4; if (!G.data[k] || (!mow && G.data[k] > MOWN)) continue;
       if (G.data[k] > MOWN) { G.data[k] = 11; G.data[k + 1] = Math.floor(Math.random() * 255); }
       G.data[k + 2] = 0; G.data[k + 3] = sp + 1; G.mark(i, j);
     }
@@ -108,7 +109,7 @@ export class Eco {
     if (p.kind === 'flower') {
       const c = this.cellAt(x, z), old = this.cell.get(c);
       if (old) { if (old.sp === sp || (!quiet && Math.random() < 0.55)) return null; this.remove(old); }   // sowing over another species mixes the two
-      this.cell.set(c, q); q.c = c; this.open_(x, z, 0.6, sp);
+      this.cell.set(c, q); q.c = c; this.open_(x, z, 0.6, sp, quiet);   // the player's own seeds stay inside the mown strip
     } else {
       const W = this.woody.get(sp), gap = p.kind === 'tree' ? 4.2 : 2.2;
       if (this.nearWoody(x, z, gap) || (Math.abs(x) < 7 && z > -12 && z < 34)) return null;   // the start stays open
@@ -162,15 +163,15 @@ export class Eco {
     if (W.dots) { const f = Math.max(0, (g - 0.75) * 4); _d.scale.multiplyScalar(f > 0 ? 0.9 + 0.1 * f : 0); _d.updateMatrix(); W.dots.setMatrixAt(q.slot, _d.matrix); W.dots.instanceMatrix.needsUpdate = true; }
   }
 
-  /** The board passes at (x,z), direction (fx,fz), having moved ds metres: sow what is chosen. Returns seeds sown, or -1 on unmown ground. */
-  sowAt(x, z, fx, fz, ds) {
+  /** The board passes at (x,z), direction (fx,fz), half width hw, having moved ds metres: sow what is chosen. Returns seeds sown, or -1 on unmown ground. */
+  sowAt(x, z, fx, fz, ds, hw) {
     if (this.sel < 0) return 0;
     this.dist += ds; if (this.dist < 0.4) return 0;
     const step = this.dist; this.dist = 0;
     const kind = PLANTS[this.sel].kind; let n = 0;
-    if (![0, 1.2, -1.2].some((a) => this.mown(x + fz * a, z - fx * a))) return -1;
+    if (![0, 0.5, -0.5].some((a) => this.mown(x + fz * a, z - fx * a))) return -1;
     if (kind === 'flower') {
-      for (let k = 0; k < Math.min(6, Math.ceil(step / 0.4)); k++) { const a = (Math.random() - 0.5) * 3, l = -Math.random() * step, X = x + fz * a + fx * l, Z = z - fx * a + fz * l; if (this.mown(X, Z) && this.plant(this.sel, X, Z)) n++; }
+      for (let k = 0; k < Math.min(6, Math.ceil(step / 0.4)); k++) { const a = (Math.random() - 0.5) * 2 * hw, l = -Math.random() * step, X = x + fz * a + fx * l, Z = z - fx * a + fz * l; if (this.mown(X, Z) && this.plant(this.sel, X, Z)) n++; }
     } else {
       this.nextWoody -= step; if (this.nextWoody > 0) return 0;
       // beside the track, never in it: left and right in turn
@@ -180,10 +181,29 @@ export class Eco {
     return n;
   }
 
-  /** Mowing cuts bushes in the way (trees are obstacles, flowers survive). fn(plant) is called for each. */
-  cutBushes(x, z, r, fn) {
-    const pi = this.plotAt(x, z); if (pi < 0) return;
-    for (const q of this.plots[pi].slice()) if (q.slot !== undefined && PLANTS[q.sp].kind === 'bush' && Math.hypot(q.x - x, q.z - z) < r + q.s * 0.7 && this.u.uT.value - q.born > 2) { fn(q); this.remove(q); }
+  /**
+   * The blades cut what is sown too: everything small under the board, saplings as well; bushes only at bushes speed.
+   * Grown trees are obstacles and handled by the game. What was sown in the last seconds is spared, because it
+   * lies under the tail of the board. fn(plant, species) is called for each.
+   */
+  cutPlants(x, z, fx, fz, hw, hl, bushes, fn) {
+    const T = this.u.uT.value, seen = new Set();
+    for (const [a, b] of [[0, 0], [2, 2], [2, -2], [-2, 2], [-2, -2]]) {
+      const pi = this.plotAt(x + a, z + b); if (pi < 0 || seen.has(pi)) continue; seen.add(pi);
+      for (const q of this.plots[pi].slice()) {
+        const p = PLANTS[q.sp], dx = q.x - x, dz = q.z - z, m = p.kind === 'bush' ? q.s * 0.7 : 0.15;
+        if (Math.abs(dx * fx + dz * fz) > hl + m || Math.abs(dx * fz - dz * fx) > hw + m || T - q.born < 1.5) continue;
+        if (p.kind === 'tree' ? q.grown : p.kind === 'bush' && !bushes) continue;
+        fn(q, p); this.bare(q); this.remove(q);
+      }
+    }
+  }
+
+  /** The ground where a plant stood is lawn again, on the ground and on the map. */
+  bare(q) {
+    const G = this.grass;
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const k = G.idx(q.x + a * CELL, q.z + b * CELL); if (k >= 0 && G.data[k * 4 + 3] === q.sp + 1) { G.data[k * 4 + 3] = 0; G.mark(k % G.w, Math.floor(k / G.w)); } }
+    if (this.paint) this.paint(q.x, q.z, 1.2, '#7db455');
   }
 
   /** Where three or more species grow together, they spread by themselves. */
@@ -203,7 +223,7 @@ export class Eco {
   setSel(i) { if (i >= 0 && i < this.open) { this.sel = i; this.dirty = true; } }
 
   update(dt, P, moving) {
-    const T = (this.u.uT.value += dt); this.u.uB.value.set(P.x, P.z, moving, 0);
+    const T = (this.u.uT.value += dt); this.u.uB.value.set(P.x, P.z, moving, this.u.uB.value.w);
     // growing up
     for (let i = this.growing.length - 1; i >= 0; i--) {
       const q = this.growing[i], g = Math.min(1, (T - q.born) / PLANTS[q.sp].grow);

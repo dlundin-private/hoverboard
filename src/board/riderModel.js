@@ -17,7 +17,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-const UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0), FWD = new THREE.Vector3(0, 0, 1);
+const CURL_AXIS = new THREE.Vector3(1, 0, 0), CURL_ANGLE = 1.15;   // finger bones: bend per joint when gripping
+const UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0), FOOT = new THREE.Vector3(0, -0.36, 0.93).normalize();   // from ankle to ball of the foot when the sole is flat
 
 // bones that follow the clip on foot; ARM_BONES only when the hand is empty
 const ARM_BONES = ['clavicle_r', 'upperarm_r', 'lowerarm_r', 'hand_r'];
@@ -50,8 +51,8 @@ export async function loadRiderModel(rider, mats, url = 'models/rider.gltf', ani
     ['neck_01', B.neck, UP, 'Head'], ['Head', B.neck, null, null],
     ['upperarm_l', B.armL.sh, DOWN, 'lowerarm_l'], ['lowerarm_l', B.armL.el, DOWN, 'hand_l'], ['hand_l', B.armL.el, DOWN, 'middle_01_l'],
     ['upperarm_r', B.armR.sh, DOWN, 'lowerarm_r'], ['lowerarm_r', B.armR.el, DOWN, 'hand_r'], ['hand_r', B.armR.el, DOWN, 'middle_01_r'],
-    ['thigh_l', B.legL.th, DOWN, 'calf_l'], ['calf_l', B.legL.kn, DOWN, 'foot_l'], ['foot_l', B.legL.ft, FWD, 'ball_l'],
-    ['thigh_r', B.legR.th, DOWN, 'calf_r'], ['calf_r', B.legR.kn, DOWN, 'foot_r'], ['foot_r', B.legR.ft, FWD, 'ball_r'],
+    ['thigh_l', B.legL.th, DOWN, 'calf_l'], ['calf_l', B.legL.kn, DOWN, 'foot_l'], ['foot_l', B.legL.ft, FOOT, 'ball_l'],
+    ['thigh_r', B.legR.th, DOWN, 'calf_r'], ['calf_r', B.legR.kn, DOWN, 'foot_r'], ['foot_r', B.legR.ft, FOOT, 'ball_r'],
   ].map(([n, g, dir, child]) => ({ b: bone(n), g, dir, child: child && bone(child) })).filter((m) => m.b && m.g);
 
   const qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), qp = new THREE.Quaternion(), va = new THREE.Vector3(), vb = new THREE.Vector3(), vc = new THREE.Vector3();
@@ -107,21 +108,31 @@ export async function loadRiderModel(rider, mats, url = 'models/rider.gltf', ani
     return qt.copy(m.restM).multiply(qr);
   };
 
+  // the right hand closes around the board's handle
+  const fingers = []; for (const f of ['index', 'middle', 'ring', 'pinky']) for (const k of ['01', '02', '03']) { const b = bone(f + '_' + k + '_r'); if (b) fingers.push({ b, rest: b.quaternion.clone() }); }
+  const handR = bone('hand_r'), knuckle = bone('middle_01_r'), CURL = new THREE.Quaternion();
+  let curled = 0;
+
   return {
     model,
+    /** Where a carried handle lies: just past the knuckles, in the closed hand (world space). */
+    palm(out) { handR.getWorldPosition(va); return knuckle.getWorldPosition(out).lerp(va, -0.25); },
     /** run: see rider.js (w, phase, legs, hold) */
     update(run) {
+      const grip = run ? run.w * run.hold : 0;
+      if (grip !== curled) { curled = grip; for (const f of fingers) f.b.quaternion.copy(f.rest).multiply(CURL.setFromAxisAngle(CURL_AXIS, CURL_ANGLE * grip)); }
       root.updateWorldMatrix(true, true);
       // pelvis position follows the hips
       hips.localToWorld(va.copy(pelvisOff)); pelvis.parent.worldToLocal(va); pelvis.position.copy(va);
       for (const m of map) { m.g.getWorldQuaternion(qa); setWorldQuat(m.b, qa.multiply(m.off)); }
-      const w = run ? run.w * run.legs : 0;
-      if (!mocap.length || !(w > 0.01)) return;
-      for (const m of mocap) { const k = m.arm ? w * (1 - run.hold) : w; if (k > 0.01) m.b.quaternion.slerp(sample(m, run.phase), k); }
+      const on = run ? run.w : 0, w = mocap.length ? on * run.legs : 0;
+      if (!(on > 0.01)) return;
+      if (w > 0.01) for (const m of mocap) { const k = m.arm ? w * (1 - run.hold) : w; if (k > 0.01) m.b.quaternion.slerp(sample(m, run.phase), k); }
       model.updateMatrixWorld(true);
-      // set the body down on its lowest foot, but only a little: in the long part of the stride both feet are in the air
+      // set the body down on its lowest foot: all the way when standing, only a little when running, where both feet
+      // are in the air in the long part of the stride
       let low = Infinity; for (const s of soles) low = Math.min(low, root.worldToLocal(s.b.getWorldPosition(va)).y - s.h);
-      const off = (low < 0 ? -low : -Math.min(0.07, Math.max(0, low))) * w;
+      const off = (low < 0 ? -low : -Math.min(0.07 + 0.25 * (1 - run.legs), Math.max(0, low))) * on * (1 - (run.tuck || 0));
       pelvis.getWorldPosition(va); root.worldToLocal(va); va.y += off; root.localToWorld(va); pelvis.parent.worldToLocal(va); pelvis.position.copy(va);
       model.updateMatrixWorld(true);
     },
