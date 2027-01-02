@@ -83,11 +83,14 @@ function bladeMaterial(uniforms, kind) {
         float seed=step(0.94,gh(cid+21.7));                      // a few tall stalks with seed heads
         float h=m.r*${MAX_H.toFixed(2)}*inside*(0.6+0.5*gh(cid+3.1))*hv*(1.0+seed*0.3);
         h=min(h,m.r*${MAX_H.toFixed(2)}*1.25);                    // tallest stalks about 2 m, never a wall at eye height
-        // fade the layer in/out at its radii so the two layers blend
-        float fade=smoothstep(uR0-4.0,uR0,dist)*(1.0-smoothstep(uR1-6.0,uR1,dist));
-        ${near ? 'fade=1.0-smoothstep(uR1-6.0,uR1,dist);' : ''}
-        ${kind === 'f' ? 'fade=smoothstep(uR0-4.0,uR0,dist)*(1.0-smoothstep(uR1-30.0,uR1,dist));' : ''}
-        h*=fade;
+        // The layers change place by number, not by height: blade by blade one layer thins out over a long stretch while
+        // the next is already filling in, always at full height. (Shrinking all blades at once left a ring-shaped dip
+        // that followed the camera like a wave.) The blades that remain are wider, so the field stays as dense to the eye.
+        float gone=${near ? 'smoothstep(uR1*0.3,uR1,dist)' : 'smoothstep(uR1*0.6,uR1,dist)'};
+        float come=${near ? '1.0' : 'smoothstep(uR0*0.45,uR0*0.85,dist)'};
+        float pick=gh(cid+41.9);
+        h*=smoothstep(0.0,0.1,(1.0-gone)*1.1-pick)*smoothstep(0.0,0.1,come*1.1-fract(pick+0.5));
+        float broad=${near ? '1.0+1.1*gone' : 'mix(0.55,1.0,come)*(1.0+0.6*gone)'};
         // blades under the board are pressed down and never stick up through it
         { vec2 q=bp-uBoard.xy; float al=dot(q,uBoard.zw), ac=q.x*uBoard.w-q.y*uBoard.z, e=max(abs(ac)-uBoardS.x,abs(al)-uBoardS.y);
           h=mix(min(h,uBoardS.z),h,smoothstep(0.0,0.45,e)); }
@@ -112,7 +115,7 @@ function bladeMaterial(uniforms, kind) {
         vGT=t;
       `)
       .replace('#include <begin_vertex>', `
-        float w=uWidth*(0.5+1.1*gh(cid+5.5))*(1.0+cutLawn*0.3)*(1.0-seed*0.5);
+        float w=uWidth*broad*(0.5+1.1*gh(cid+5.5))*(1.0+cutLawn*0.3)*(1.0-seed*0.5);
         vec3 transformed=vec3(bp.x,terH(bp),bp.y);
         transformed.xz+=across*position.x*w;
         transformed.xz+=sway*h*t*t;
@@ -321,19 +324,21 @@ export class GrassField {
       { nN: 290, spN: 0.155, rN: 22, nM: 270, spM: 0.46, rM: 62, nF: 220, spF: 1.15, rF: 125 },
       { nN: 340, spN: 0.13, rN: 22, nM: 320, spM: 0.4, rM: 64, nF: 270, spF: 1.05, rF: 140 },
     ][quality];
-    for (const m of this.meshes) { m.parent && m.parent.remove(m); m.geometry.dispose(); m.material.dispose(); }
-    this.meshes = [];
+    // the materials are kept: a new one would have to compile its shaders again, in the middle of a ride
+    for (const m of this.meshes) { m.parent && m.parent.remove(m); m.geometry.dispose(); }
+    this.meshes = []; this.mats ??= {};
     const mk = (kind, n, sp, r0, r1, segs, width) => {
       const g = bladeGeometry(segs), T = n / TILE, tiles = [], mid = n / 2, size = TILE * sp;
       for (let j = 0; j < T; j++) for (let i = 0; i < T; i++) {
         const x = i * TILE, z = j * TILE, d = Math.hypot(x + TILE / 2 - mid, z + TILE / 2 - mid) * sp;
-        if (d - size * 0.75 < r1 && d + size * 0.75 > r0 - 4) tiles.push({ x, z, d });   // the ring this layer covers
+        if (d - size * 0.75 < r1 && d + size * 0.75 > r0 * 0.45) tiles.push({ x, z, d });   // the ring this layer covers
       }
       tiles.sort((a, b) => a.d - b.d);
       const at = new THREE.InstancedBufferAttribute(new Float32Array(tiles.length * 2), 2, false, TILE * TILE); at.setUsage(THREE.DynamicDrawUsage);
       g.setAttribute('aTile', at); g.instanceCount = 0;
-      const u = Object.assign({}, this.uniforms, { uN: { value: n }, uSp: { value: sp }, uR0: { value: r0 }, uR1: { value: r1 }, uWidth: { value: width } });
-      const mesh = new THREE.Mesh(g, bladeMaterial(u, kind));
+      const M = (this.mats[kind] ??= (() => { const own = { uN: { value: 0 }, uSp: { value: 0 }, uR0: { value: 0 }, uR1: { value: 0 }, uWidth: { value: 0 } }; return { own, mat: bladeMaterial({ ...this.uniforms, ...own }, kind) }; })());
+      M.own.uN.value = n; M.own.uSp.value = sp; M.own.uR0.value = r0; M.own.uR1.value = r1; M.own.uWidth.value = width;
+      const mesh = new THREE.Mesh(g, M.mat);
       mesh.frustumCulled = false; mesh.receiveShadow = kind !== 'f';   // the far layer lies outside the shadow map
       mesh.userData.t = { tiles, at, n, sp }; parent.add(mesh); this.meshes.push(mesh);
     };

@@ -246,7 +246,13 @@ const D=new THREE.Object3D();
 const tmpC=new THREE.Color();
 const falls=[],recentBurn=[];
 
-function makeInst(geo,mat,n){const im=new THREE.InstancedMesh(geo,mat,Math.max(1,n));im.frustumCulled=false;if(!n){D.position.set(0,-99,0);D.scale.set(0,0,0);D.updateMatrix();im.setMatrixAt(0,D.matrix)}return im}
+function makeInst(geo,mat,n){const im=new THREE.InstancedMesh(geo,mat,Math.max(1,n));im.frustumCulled=false;if(!n){im.visible=false;D.position.set(0,-99,0);D.scale.set(0,0,0);D.updateMatrix();im.setMatrixAt(0,D.matrix)}return im}
+
+// Shadow shaders are only compiled when something first casts a shadow, which would be a hitch in the middle of a ride
+// (the first sown tree, the first loose piece). These empty objects cast nothing but have them compiled at the start.
+{const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(9),3));g.setAttribute('normal',new THREE.BufferAttribute(new Float32Array(9),3));
+  const mt=new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:false}),a=new THREE.InstancedMesh(g,mt,1),b=new THREE.InstancedMesh(g,mt,1),c=new THREE.Mesh(g,mt);
+  b.setColorAt(0,new THREE.Color(1,1,1));for(const m of[a,b,c]){m.castShadow=true;m.frustumCulled=false;scene.add(m)}}
 
 // ---------- geometry helpers
 function pip(p,x,z){let inside=false;for(let i=0,j=p.length-2;i<p.length;j=i,i+=2){const xi=p[i],zi=p[i+1],xj=p[j],zj=p[j+1];if(((zi>z)!==(zj>z))&&(x<(xj-xi)*(z-zi)/(zj-zi)+xi))inside=!inside}return inside}
@@ -492,7 +498,7 @@ async function buildMeadow(){
   w.eco=new Eco({parent:world,b:w,grass:g,hAt,mats:{leaf:M.leaf,trunk:M.trunk,birch:M.birch},phone:IS_PHONE,store,addTree:ecoTree,on:ecoEvent,paint:mapPaint});
   w.eco.load();g.softEdges(0.62);
   const wet=[];for(let x=-half-150;x<half+150;x+=30)for(let z=-half-150;z<half+150;z+=30)if([[0,0],[10,0],[-10,0],[0,10],[0,-10]].some(([a,b])=>hills.bed(x+a,z+b)<lake.y))wet.push(new THREE.Vector3(x,lake.y,z));
-  w.water=new Water(lake.y,wet,2*(half+pad),IS_PHONE?0.3:0.5);world.add(w.water.mesh);
+  w.water=new Water(lake.y,wet,2*(half+pad),IS_PHONE?0:0.5,TER);world.add(w.water.mesh);
   try{if(renderer.compileAsync)await renderer.compileAsync(scene,camera)}catch(e){}
   return w;
 }
@@ -2186,6 +2192,11 @@ function lodTick(force){if(!W||!W.lods)return;const menu=state==='menu';lodUpdat
 let last=performance.now(),fovNow=62,farOn=null;const motes=createMotes(IS_PHONE?150:600),_keep=new THREE.Vector3(),REDUCED=window.matchMedia('(prefers-reduced-motion: reduce)').matches;scene.add(motes.mesh);
 const perf={acc:0,n:0,win:0,fps:60,good:0};let showFps=store.get('hk-fps')!=='0';
 let edgeTold=false;
+// The quality must not seesaw: if the frame rate falls soon after something was raised, that is what gets undone,
+// and the next try waits three times as long (half-second windows: 4 s at first, at most about 3 minutes).
+const raised={undo:null,t:0,wait:8};
+function noteRaise(t,undo){raised.undo=undo;raised.t=t}
+function undoRaise(t){const u=raised.undo;if(!u||t-raised.t>15000)return false;raised.undo=null;raised.wait=Math.min(360,raised.wait*3);u();return true}
 function frame(t){
   if(building||!W){requestAnimationFrame(frame);last=t;return}
   Perf.frameStart(renderer);
@@ -2195,8 +2206,8 @@ function frame(t){
   perf.acc+=rawDt;perf.n++;perf.win+=rawDt;
   if(perf.win>=0.5){const avg=perf.acc/perf.n;perf.fps=Math.round(1/avg);perf.acc=0;perf.n=0;perf.win=0;
     if(state==='menu'||benchLock){perf.good=0}
-    else if(avg>1/52){perf.good=0;if(POST.on&&t-postT>8000){POST.set(false);postT=t}else if(W.water&&W.water.on&&W.water.u.uOn.value&&IS_PHONE)W.water.on=false;else if(shadowLvl>1)setShadowLvl(shadowLvl-1);else if(grassQ>0)setGrassQ(grassQ-1);else if(prNow>PR_FLOOR){prNow=Math.max(PR_FLOOR,prNow-0.25);renderer.setPixelRatio(prNow);resize()}}
-    else if(avg<1/57.5){perf.good++;if(perf.good>=8){perf.good=0;if(prNow<PR_CAP){prNow=Math.min(PR_CAP,prNow+0.25);renderer.setPixelRatio(prNow);resize()}else if(grassQ<GRASS_QMAX)setGrassQ(grassQ+1);else if(shadowLvl<SHADOW_MAX)setShadowLvl(shadowLvl+1);else if(POST_OK&&!POST.on&&t-postT>8000){POST.set(true);postT=t}}}
+    else if(avg>1/52){perf.good=0;if(undoRaise(t)){}else if(POST.on&&t-postT>8000){POST.set(false);postT=t}else if(shadowLvl>1)setShadowLvl(shadowLvl-1);else if(grassQ>0)setGrassQ(grassQ-1);else if(prNow>PR_FLOOR){prNow=Math.max(PR_FLOOR,prNow-0.25);renderer.setPixelRatio(prNow);resize()}}
+    else if(avg<1/57.5){perf.good++;if(perf.good>=raised.wait){perf.good=0;if(prNow<PR_CAP){const p0=prNow;prNow=Math.min(PR_CAP,prNow+0.25);renderer.setPixelRatio(prNow);resize();noteRaise(t,()=>{prNow=p0;renderer.setPixelRatio(p0);resize()})}else if(grassQ<GRASS_QMAX){const q0=grassQ;setGrassQ(q0+1);noteRaise(t,()=>setGrassQ(q0))}else if(shadowLvl<SHADOW_MAX){const s0=shadowLvl;setShadowLvl(s0+1);noteRaise(t,()=>setShadowLvl(s0))}else if(POST_OK&&!POST.on&&t-postT>8000){POST.set(true);postT=t}}}
     else perf.good=0;
     if(showFps)$('fps').textContent=perf.fps+' fps';}
   const playing=state==='race'||state==='free'||state==='rec';

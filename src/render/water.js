@@ -1,19 +1,27 @@
-// Flat water with a planar reflection: the scene is drawn once more from below the surface into a small picture,
-// only while the water is in view. Grass blades are left out of it (they would double the heaviest work).
-// With the reflection off (slow devices) the water mirrors the sky only, computed in the shader.
+// Flat water that mirrors its surroundings, in one of two ways.
+// Computers: a planar reflection. The scene is drawn once more from below the surface into a small picture, only
+// while the water is in view. Grass blades are left out of it (they would double the heaviest work).
+// Phones: drawing the scene twice halved the frame rate, so each water pixel follows its mirrored ray over a height
+// map of the hills instead, and takes the sky where it hits nothing. Costs no draw calls; trees and rider are missing.
 import * as THREE from 'three';
 import { SKY_GLSL, SKY_U } from './sky.js';
 
 const _v = new THREE.Vector3(), _fr = new THREE.Frustum(), _m = new THREE.Matrix4(), _pl = new THREE.Plane(), _cp = new THREE.Vector4(), _q = new THREE.Vector4();
 
 export class Water {
-  /** y: water level; wet: points on the water, 30 m apart; size: side of the square it covers; scale: size of the reflection picture relative to the screen. */
-  constructor(y, wet, size, scale) {
-    this.y = y; this.wet = wet; this.on = true; this.scale = scale;
+  /** y: water level; wet: points on the water, 30 m apart; size: side of the square it covers; scale: size of the
+   *  reflection picture relative to the screen, 0 = follow rays over the height map. ter: {x0, z0, s, nx, nz, heights}. */
+  constructor(y, wet, size, scale, ter) {
+    this.y = y; this.wet = wet; const trace = !scale;
+    let hTex = null;
+    if (trace) {
+      const d = new Uint16Array(ter.nx * ter.nz); for (let i = 0; i < d.length; i++) d[i] = THREE.DataUtils.toHalfFloat(ter.heights[i] - y);
+      hTex = new THREE.DataTexture(d, ter.nx, ter.nz, THREE.RedFormat, THREE.HalfFloatType); hTex.magFilter = hTex.minFilter = THREE.LinearFilter; hTex.needsUpdate = true;
+    } this.on = !trace; this.scale = scale;
     this.rt = new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType });
     this.cam = new THREE.PerspectiveCamera();
     this.sphere = new THREE.Sphere(new THREE.Vector3(), 22);
-    this.u = { ...SKY_U, tRefl: { value: this.rt.texture }, uMat: { value: new THREE.Matrix4() }, uOn: { value: 1 }, uT: { value: 0 }, ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog) };
+    this.u = { ...SKY_U, tRefl: { value: this.rt.texture }, uMat: { value: new THREE.Matrix4() }, uOn: { value: trace ? 0 : 1 }, tH: { value: hTex }, uHB: { value: new THREE.Vector4(ter.x0 - ter.s / 2, ter.z0 - ter.s / 2, 1 / (ter.nx * ter.s), 1 / (ter.nz * ter.s)) }, uT: { value: 0 }, ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog) };
     const g = new THREE.PlaneGeometry(size, size, 12, 12).rotateX(-Math.PI / 2);
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
       uniforms: this.u, fog: true,
@@ -22,17 +30,47 @@ export class Water {
         void main(){ vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; vR=uMat*w; vec4 mvPosition=viewMatrix*w; gl_Position=projectionMatrix*mvPosition;
         #include <fog_vertex>
         }`,
-      fragmentShader: SKY_GLSL + `varying vec4 vR; varying vec3 vW; uniform sampler2D tRefl; uniform float uOn; uniform float uT;
+      fragmentShader: (trace ? '#define TRACE\n' : '') + SKY_GLSL + `varying vec4 vR; varying vec3 vW; uniform sampler2D tRefl; uniform float uOn; uniform float uT;
         #include <fog_pars_fragment>
-        float wave(vec2 p){ return texture2D(uNA,p*0.021+uT*vec2(0.006,0.004)).r*0.6+texture2D(uNA,p*0.047-uT*vec2(0.007,-0.009)).g*0.16+texture2D(uNB,p*0.05+uT*vec2(0.003,-0.004)).r*0.3; }
+        #ifdef TRACE
+        uniform sampler2D tH; uniform vec4 uHB;
+        float hillH(vec2 p){ return texture2D(tH,(p-uHB.xy)*uHB.zw).r; }
+        // the hills along a ray from the surface; steps grow with the distance, the hit is placed between the last two
+        vec3 mirrored(vec3 o,vec3 d){
+          vec3 sky=hkSky(d,0.0); if(d.y>0.55) return sky;
+          float t0=0.0,e0=0.5,t=5.0;
+          for(int i=0;i<9;i++){ float e=d.y*t-hillH(o.xz+d.xz*t);
+            if(e<0.0){ float q=mix(t0,t,e0/(e0-e)); vec2 p=o.xz+d.xz*q; vec4 nb=texture2D(uNB,p/512.0);
+              vec2 sl=vec2(hillH(p+vec2(5.0,0.0))-hillH(p-vec2(5.0,0.0)),hillH(p+vec2(0.0,5.0))-hillH(p-vec2(0.0,5.0)))*0.1;
+              float sunny=max(dot(normalize(vec3(-sl.x,1.0,-sl.y)),HK_SUN),0.0);
+              vec3 g=mix(vec3(0.14,0.27,0.07),vec3(0.18,0.32,0.06),nb.g)*(0.78+0.44*nb.b)*(0.3+1.35*sunny);
+              return mix(g,sky,smoothstep(90.0,420.0,q+vFogDepth)); }
+            t0=t; e0=e; t*=1.62; }
+          return sky; }
+        #endif
+        float wave(vec2 p){ return texture2D(uNA,p*0.021+uT*vec2(0.006,0.004)).r*0.6+texture2D(uNA,p*0.047-uT*vec2(0.007,-0.009)).g*0.16
+          #ifndef TRACE
+          +texture2D(uNB,p*0.05+uT*vec2(0.003,-0.004)).r*0.3
+          #endif
+          ; }
         void main(){
           vec3 V=vW-cameraPosition; float dist=length(V); V/=dist;
-          float e=0.25, w0=wave(vW.xz), calm=1.0/(1.0+dist*0.012);
+          float e=0.25, w0=wave(vW.xz), calm=1.0/(1.0+dist*
+          #ifdef TRACE
+          0.035
+          #else
+          0.012
+          #endif
+          );
           vec2 g=vec2(wave(vW.xz+vec2(e,0.0))-w0,wave(vW.xz+vec2(0.0,e))-w0)*0.3*calm;
           vec3 N=normalize(vec3(-g.x,1.0,-g.y));
           float fres=0.03+0.97*pow(1.0-max(dot(-V,N),0.0),5.0);
           vec3 R=reflect(V,N); R.y=abs(R.y);
+          #ifdef TRACE
+          vec3 refl=mirrored(vW,R);
+          #else
           vec3 refl=uOn>0.5?texture2D(tRefl,clamp(vR.xy/vR.w+g*0.35,0.002,0.998)).rgb:hkSky(R,0.0);
+          #endif
           float s=max(dot(R,HK_SUN),0.0);
           vec3 deep=mix(vec3(0.015,0.060,0.055),vec3(0.035,0.11,0.085),w0);
           vec3 c=mix(deep,refl,clamp(fres*1.25+0.05,0.0,1.0))+vec3(1.0,0.86,0.6)*(pow(s,900.0)*14.0+pow(s,90.0)*0.35);   // sun glitter
@@ -42,7 +80,7 @@ export class Water {
           #include <fog_fragment>
         }` }));
     this.mesh.position.y = y; this.mesh.visible = wet.length > 0;
-    this.mesh.userData.dispose = () => this.rt.dispose();
+    this.mesh.userData.dispose = () => { this.rt.dispose(); if (hTex) hTex.dispose(); };
   }
 
   /** Draws the reflection. hide: objects left out of it; sky follows the camera. */

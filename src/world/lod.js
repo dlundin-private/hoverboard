@@ -35,7 +35,7 @@ function farMaterial(src) {
 /** Splits src (an InstancedMesh already in the scene) into near (full detail, shadows) and far (farGeo). */
 export function lodPair(src, farGeo) {
   const near = new THREE.InstancedMesh(src.geometry, src.material, Math.max(1, src.count));
-  near.count = 0; near.frustumCulled = false; near.castShadow = true; near.receiveShadow = true;
+  near.count = 0; near.visible = false; near.frustumCulled = false; near.castShadow = true; near.receiveShadow = true;
   src.parent.add(near);
   if (farGeo) src.geometry = farGeo;
   src.material = farMaterial(src.material);
@@ -65,7 +65,7 @@ export function lodUpdate(pairs, cx, cz, force) {
       if (sc && nc) { nc[k * 3] = sc.array[i * 3]; nc[k * 3 + 1] = sc.array[i * 3 + 1]; nc[k * 3 + 2] = sc.array[i * 3 + 2]; }
       k++;
     }
-    p.near.count = k; p.near.instanceMatrix.needsUpdate = true; if (nc) p.near.instanceColor.needsUpdate = true;
+    p.near.count = k; p.near.visible = k > 0; p.near.instanceMatrix.needsUpdate = true; if (nc) p.near.instanceColor.needsUpdate = true;
     p.ver = s.instanceMatrix.version;
   }
   LOD_U.uLodC.value.set(cx, 0, cz);
