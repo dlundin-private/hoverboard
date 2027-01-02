@@ -3,6 +3,8 @@
 // Each texture is a tileable RGBA data texture used as *detail*:
 //   R  brightness multiplier around 0.5 (0.5 = unchanged)
 //   G  overlay mask (mortar, joints) mixed toward an overlay colour in the shader
+//   B  roughness map (0 = mirror, 1 = matt): a base per surface, worn and damp patches from noise, rougher joints
+//   A  ambient occlusion: pits and joints that lie lower than what is around them
 // so the material's own colour (and per-house colours) stays in charge of the hue.
 import * as THREE from 'three';
 
@@ -28,11 +30,24 @@ function fbm(rnd, octs) { // octs: [[cells, weight], ...] -> centred around 0
   for (const [cells, w] of octs) { const n = noise(cells, rnd); for (let i = 0; i < out.length; i++) out[i] += (n[i] - 0.5) * w; }
   return out;
 }
-function make(fn, seed) {
+// [base roughness, how much patches vary, how much bright grains shine]
+const ROUGH = { asphalt: [0.78, 0.5, 0.5], pavers: [0.66, 0.4, 0.4], gravel: [0.92, 0.15, 0.2], brick: [0.84, 0.2, 0.3], panel: [0.58, 0.3, 0.6], render: [0.86, 0.2, 0.2], rooftile: [0.55, 0.4, 0.6],
+  roofflat: [0.85, 0.35, 0.3], bark: [0.92, 0.1, 0.3], leaves: [0.5, 0.25, 0.35], soil: [0.9, 0.35, 0.2], wood: [0.66, 0.3, 0.5], ground: [0.9, 0.25, 0.3], concrete: [0.76, 0.35, 0.4] };
+// mean over a (2r+1)-square, tiling
+function blur(src, r) {
+  const a = new Float32Array(N * N), b = new Float32Array(N * N), k = 1 / (2 * r + 1);
+  for (let y = 0; y < N; y++) { let s = 0; const o = y * N; for (let x = -r; x <= r; x++) s += src[o + ((x + N) % N)]; for (let x = 0; x < N; x++) { a[o + x] = s * k; s += src[o + ((x + r + 1) % N)] - src[o + ((x - r + N) % N)]; } }
+  for (let x = 0; x < N; x++) { let s = 0; for (let y = -r; y <= r; y++) s += a[((y + N) % N) * N + x]; for (let y = 0; y < N; y++) { b[y * N + x] = s * k; s += a[((y + r + 1) % N) * N + x] - a[((y - r + N) % N) * N + x]; } }
+  return b;
+}
+function make(fn, seed, [base, vary, shine]) {
   const rnd = rng(seed), data = new Uint8Array(N * N * 4);
   const R = new Float32Array(N * N).fill(0.5), G = new Float32Array(N * N);
   fn(R, G, rnd);
-  for (let i = 0; i < N * N; i++) { data[i * 4] = Math.max(0, Math.min(255, R[i] * 255)); data[i * 4 + 1] = Math.max(0, Math.min(255, G[i] * 255)); data[i * 4 + 3] = 255; }
+  const wear = noise(5, rnd), fine = noise(18, rnd), low = blur(R, 5);
+  for (let i = 0; i < N * N; i++) { data[i * 4] = Math.max(0, Math.min(255, R[i] * 255)); data[i * 4 + 1] = Math.max(0, Math.min(255, G[i] * 255)); 
+    data[i * 4 + 2] = Math.max(20, Math.min(255, (base + (wear[i] * 0.65 + fine[i] * 0.35 - 0.5) * vary - (R[i] - 0.5) * shine + G[i] * 0.2) * 255));
+    data[i * 4 + 3] = Math.max(70, Math.min(255, (1 - Math.max(0, low[i] - R[i]) * 3.2 - G[i] * 0.35) * 255)); }
   const t = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true; t.anisotropy = 8; t.colorSpace = THREE.NoColorSpace; t.needsUpdate = true;
@@ -127,6 +142,6 @@ const GEN = {
 
 const cache = new Map();
 export function tex(name) {
-  if (!cache.has(name)) cache.set(name, make(GEN[name], [...name].reduce((h, c) => h * 31 + c.charCodeAt(0), 7)));
+  if (!cache.has(name)) cache.set(name, make(GEN[name], [...name].reduce((h, c) => h * 31 + c.charCodeAt(0), 7), ROUGH[name]));
   return cache.get(name);
 }

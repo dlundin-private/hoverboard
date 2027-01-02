@@ -14,7 +14,7 @@ The original prototype is `docs/prototyp/hoverklipp.html`: a single ~1,700-line 
 
 - Map data from OpenStreetMap, not Google Maps. Always show the attribution "© OpenStreetMap-bidragsgivare" when a real place is shown (ODbL).
 - Must work well on mobile: touch controls, 60 fps target, adaptive quality (grass distance, shadow quality, pixel ratio).
-- Visual style: clean low-poly with soft colors and real lighting (tone mapping, sun shadows, sky). No noisy image textures; surface detail (windows, stone courses, tiles, lawn stripes) is drawn procedurally in shaders.
+- Visual style: clean low-poly with soft colors and real lighting (tone mapping, sun shadows, sky). No image files; surface detail (windows, stone courses, tiles, lawn stripes, clouds) is generated from noise in code and shaders.
 - Two edges to choose from: Rakblad (strong boost, does not cut fences) and Laser (cuts fences and thick trees at lower speed, weak boost). The laser must be clearly visible.
 - First and third person, switchable while playing.
 - No Cloudflare.
@@ -37,6 +37,7 @@ The original prototype is `docs/prototyp/hoverklipp.html`: a single ~1,700-line 
 - `src/world/places.js` place search, OSM fetch (Overpass, with mirrors and retries) and elevation; `src/world/gardens.js` fills in plots, hedges, fences, bushes and trees OSM lacks; `src/world/buildings.js` houses with roofs, windows and doors.
 - `src/ui/minimap.js` the minimap; `src/ui/editor.js` the track editor (map mode and GPS mode).
 - `src/eco/` the biodiversity mode (world key `falt`): `species.js` plants and models, `eco.js` sowing, growth, spreading, points, saving.
+- `src/render/` the look: `surface.js` patches three.js' shader chunks (soft shadows, colour grade, sunlit haze) and holds `SUN_DIR`; `noise.js` seeded noise, noise maps and the hills of the grass field; `sky.js` the generated HDR sky and its environment map; `water.js` the lake with planar reflection; `motes.js` particles in the air; `post.js` desktop-only post-processing (ambient occlusion, light shafts, motion blur, SMAA).
 - `src/world/trees.js` tree species (broadleaf, spruce, pine, birch, palm, cactus), climate zones (desert, dry, tropic, temperate, north, arctic) and the tree line; `src/world/textures.js` generated surface textures.
 - In dev mode `window.__hkTour(placeName)` fetches a real place without saving or sharing it, and `window.__hkView('over'|'ground'|'trees')` frames it for inspection.
 - `src/net/backend.js` Supabase calls; the network layer in `src/game.js` ("shared courses and leaderboards") turns rows into tracks in local metres and computes leaderboards from runs.

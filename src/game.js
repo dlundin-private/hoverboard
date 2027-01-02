@@ -15,6 +15,11 @@ import { PLANTS } from './eco/species.js';
 import { initMinimap, setMapWorld, mapPaint, showMinimap, drawMinimap, mapLayer } from './ui/minimap.js';
 import { openEditor } from './ui/editor.js';
 import * as Perf from './dev/perf.js';
+import { SUN_DIR, SHADOW_R, SHADOW_NEAR, SHADOW_FAR, AO_GLSL, SSS_GLSL } from './render/surface.js';
+import { NOISE_U, makeHills } from './render/noise.js';
+import { createSky, skyEnvironment, SKY_U } from './render/sky.js';
+import { Water } from './render/water.js';
+import { createMotes } from './render/motes.js';
 import { createPost } from './render/post.js';
 import { sfxInit, sfx, sfxLoops, sfxMute, sfxPause, sfxState } from './audio/sfx.js';
 import { buildRoadGraph, makeRouteGen, buildWildGrid } from './world/routes.js';
@@ -52,25 +57,20 @@ const PR_CAP=Math.min(window.devicePixelRatio||1,2),PR_FLOOR=Math.min(window.dev
 renderer.setPixelRatio(prNow);
 // color management, filmic tone mapping and soft shadows
 renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;
-renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;
 const scene=new THREE.Scene();
-const SKY_TOP=new THREE.Color(0x3f7fc8),SKY_HOR=new THREE.Color(0xd6e2e6),SUN_DIR=new THREE.Vector3(0.5,0.42,0.76).normalize();
+const SKY_TOP=SKY_U.top.value,SKY_HOR=SKY_U.hor.value;   // the sun's direction is in render/surface.js
 // There is one sun: a fixed point in the sky. The disc you see, the light, every shadow and the glow through the
 // grass all come from this direction, so shadows always point straight away from the sun.
-// Shadows fade out toward the edge of the shadow map instead of ending at a line that moves with the player.
-THREE.ShaderChunk.shadowmap_pars_fragment=THREE.ShaderChunk.shadowmap_pars_fragment.replace(/(float getShadow\([\s\S]*?)return mix\( 1\.0, shadow, shadowIntensity \);/g,
-  '$1vec2 hkE=abs(shadowCoord.xy-0.5)*2.0;return mix(1.0,shadow,shadowIntensity*(1.0-smoothstep(0.75,0.97,max(hkE.x,hkE.y))));');
 scene.background=SKY_HOR.clone();
 scene.fog=new THREE.Fog(SKY_HOR.clone(),70,240);
 // Snowy places: a clearly blue sky and haze, so white mountains stand out against it
-function setAtmo(snowy){SKY_HOR.setHex(snowy?0x9cb9d6:0xd6e2e6);SKY_TOP.setHex(snowy?0x2a5fa8:0x3f7fc8);scene.fog.color.copy(SKY_HOR);scene.background.copy(SKY_HOR)}
-// sky: gradient from horizon to zenith plus a sun, same tone mapping as everything else
-const sky=new THREE.Mesh(new THREE.SphereGeometry(300,32,16),new THREE.ShaderMaterial({
-  uniforms:{top:{value:SKY_TOP},hor:{value:SKY_HOR},sun:{value:SUN_DIR}},
-  vertexShader:'varying vec3 vD;void main(){vD=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
-  fragmentShader:'uniform vec3 top;uniform vec3 hor;uniform vec3 sun;varying vec3 vD;void main(){vec3 d=normalize(vD);float h=max(d.y,0.0);vec3 c=mix(hor,top,pow(h,0.5));float s=max(dot(d,sun),0.0);c+=vec3(1.0,0.92,0.75)*(smoothstep(0.99925,0.99955,s)*6.0+pow(s,350.0)*0.9+pow(s,24.0)*0.28);gl_FragColor=vec4(c,1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}',
-  side:THREE.BackSide,depthWrite:false,depthTest:false,fog:false}));
-sky.renderOrder=-1;sky.frustumCulled=false;scene.add(sky);
+function setAtmo(snowy){SKY_HOR.setHex(snowy?0x9cb9d6:0xd6e2e6);SKY_TOP.setHex(snowy?0x2a5fa8:0x3f7fc8);scene.fog.color.copy(SKY_HOR);scene.background.copy(SKY_HOR);if(ENV&&snowy_===snowy)return;snowy_=snowy;   // baking the sky blocks, so only when it changes
+  // glossy surfaces mirror the sky: everything on a computer, on phones only the smooth parts of the board and the rider
+  ENV=skyEnvironment(renderer);if(!IS_PHONE)scene.environment=ENV;else for(const m of shiny)m.envMap=ENV}
+let ENV=null,snowy_=false;const shiny=new Set();
+function shine(...ms){for(const m of ms){shiny.add(m);if(IS_PHONE&&ENV)m.envMap=ENV}}
+const sky=createSky();scene.add(sky);   // render/sky.js
 const camera=new THREE.PerspectiveCamera(62,1,0.08,260);
 // the menu looks far: larger near plane there, otherwise flat surfaces fight over depth and flicker
 // riding: desktops see further (fog 150-560 m) than phones (90-360 m)
@@ -89,8 +89,8 @@ window.addEventListener('resize',resize);resize();
 scene.add(new THREE.HemisphereLight(0xc6dcf2,0x4a5a30,1.1));
 const sun=new THREE.DirectionalLight(0xffe4bc,3.7);sun.castShadow=true;
 // 80 x 80 m around the player: 2.6 cm per texel on a computer and 5 cm on a phone, fine enough for legs and arms
-const SHADOW_R=40,SHADOW_PX=window.matchMedia('(pointer:coarse)').matches?[1024,1536]:[1536,3072];   // pixels at shadow level 1 and 2
-{const SH=SHADOW_PX[IS_PHONE?0:1];sun.shadow.mapSize.set(SH,SH);const sc=sun.shadow.camera;sc.left=-SHADOW_R;sc.right=SHADOW_R;sc.top=SHADOW_R;sc.bottom=-SHADOW_R;sc.near=1;sc.far=400;sun.shadow.bias=-0.0001;sun.shadow.normalBias=0.025}
+const SHADOW_PX=window.matchMedia('(pointer:coarse)').matches?[1024,1536]:[1536,3072];   // pixels at shadow level 1 and 2
+{const SH=SHADOW_PX[IS_PHONE?0:1];sun.shadow.mapSize.set(SH,SH);const sc=sun.shadow.camera;sc.left=-SHADOW_R;sc.right=SHADOW_R;sc.top=SHADOW_R;sc.bottom=-SHADOW_R;sc.near=SHADOW_NEAR;sc.far=SHADOW_FAR;sun.shadow.bias=-0.0001;sun.shadow.normalBias=0.025}
 scene.add(sun,sun.target);
 // the shadow follows the player; move in whole texels so the edges do not shimmer
 // The shadow map follows the player, but only in whole texels as seen from the sun; otherwise every shadow edge crawls.
@@ -146,27 +146,32 @@ G.picket=(()=>{const parts=[];for(const y of[0.3,0.72]){const r=new THREE.BoxGeo
   const n=11;for(let k=0;k<n;k++){const b=new THREE.BoxGeometry(0.048,0.92,0.4);b.translate((k+0.5)/n-0.5,0.46,0.1);parts.push(b);const t=new THREE.ConeGeometry(0.034,0.08,4);t.rotateY(Math.PI/4);t.scale(1,1,0.4/0.068);t.translate((k+0.5)/n-0.5,0.96,0.1);parts.push(t)}
   return mergeGeometries(parts.map(g=>g.index?g.toNonIndexed():g))})();
 const L=c=>new THREE.MeshLambertMaterial({color:c});
+// surfaces with a roughness map (patterned() below)
+const S_=(c,o)=>new THREE.MeshStandardMaterial({color:c,...o});
 const M={
-  ground:L(0x5c973c),road:L(0x4a4e55),walk:new THREE.MeshLambertMaterial({color:0xbab4a8,side:THREE.DoubleSide}),lawn:new THREE.MeshLambertMaterial({color:0x62a445,side:THREE.DoubleSide}),meadow:new THREE.MeshLambertMaterial({color:0x88a846,side:THREE.DoubleSide}),
-  hedge:new THREE.MeshLambertMaterial({color:0x2c5c25,flatShading:true}),fence:L(0xf3f0e8),leaf:new THREE.MeshLambertMaterial({color:0xffffff,flatShading:true}),wallCap:L(0x6b665f),soil:new THREE.MeshLambertMaterial({color:0x5a3c27,side:THREE.DoubleSide}),trunk:L(0x6b4a2f),
+  ground:S_(0x5c973c),road:S_(0x4a4e55),walk:S_(0xbab4a8,{side:THREE.DoubleSide}),lawn:S_(0x62a445,{side:THREE.DoubleSide}),meadow:S_(0x88a846,{side:THREE.DoubleSide}),
+  hedge:S_(0x2c5c25,{flatShading:true}),fence:S_(0xf3f0e8),leaf:S_(0xffffff,{flatShading:true}),wallCap:S_(0x6b665f),soil:S_(0x5a3c27,{side:THREE.DoubleSide}),trunk:S_(0x6b4a2f),
   line:new THREE.MeshBasicMaterial({color:0xe9e2c6}),chimney:L(0x7b3a2a),
   white:L(0xffffff),
   grass:new THREE.MeshLambertMaterial({color:0xffffff,side:THREE.DoubleSide,vertexColors:true}),
   stem:L(0x3f7a2e),
-  wall:L(0x9c9386),forest:new THREE.MeshLambertMaterial({color:0x4f7d36,side:THREE.DoubleSide}),water:new THREE.MeshLambertMaterial({color:0x4f8fbf,side:THREE.DoubleSide}),
-  path:L(0xc9bfa8),bld:new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide}),
+  wall:S_(0x9c9386),forest:S_(0x4f7d36,{side:THREE.DoubleSide}),water:new THREE.MeshLambertMaterial({color:0x4f8fbf,side:THREE.DoubleSide}),
+  path:S_(0xc9bfa8),bld:new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide}),
 };
 // soft patterns straight in the shader: mown stripes on lawns, faint patches in grass and asphalt, joints in paving.
-// No noise textures, so the surfaces stay clean and sharp but still give something that moves past.
+// Each has a roughness map and ambient occlusion baked into its texture (world/textures.js).
 // The grass mask also tints the ground, so fields and mown strips read from a distance.
 const GROUND_U={uGMask:{value:new THREE.DataTexture(new Uint8Array(4),1,1)},uGMaskB:{value:new THREE.Vector4(0,0,1,1)},uGDry:{value:0},uGSown:{value:[new THREE.Color(0),...PLANTS.map(p=>new THREE.Color(p.ground))]}};
 const GROUND_TINT='{vec2 gu=(vHkW.xz-uGMaskB.xy)*uGMaskB.zw;vec4 gm=texture2D(uGMask,gu);float gin=step(0.0,gu.x)*step(gu.x,1.0)*step(0.0,gu.y)*step(gu.y,1.0);'+
   'float has=step(0.004,gm.r)*gin,cutL=step(gm.r,0.09);float cd=gm.g*6.2831;vec2 vd=normalize(vHkW.xz-cameraPosition.xz+1e-4);float st=dot(vd,vec2(sin(cd),cos(cd)));'+
-  'float gn=fract(sin(dot(floor(vHkW.xz*0.06),vec2(12.9898,78.233)))*43758.5453);vec2 gp=vHkW.xz*0.05;float gv=0.5+0.25*sin(gp.x*1.3+sin(gp.y*0.9))+0.25*sin(gp.y*1.1+sin(gp.x*0.7));'+
-  'vec3 meadow=mix(vec3(0.13,0.26,0.06),vec3(0.21,0.30,0.06),gv)*(0.9+0.2*gn),lawn=mix(vec3(0.17,0.33,0.06),vec3(0.28,0.47,0.10),0.5+0.5*st);vec3 tc=mix(meadow,lawn,cutL);tc=mix(tc,vec3(0.12,0.09,0.05),gm.b);tc=mix(tc,vec3(0.42,0.35,0.16),uGDry);'+
+  // the same noise as the blades (grassfield.js), so a field keeps its colour where the blades end
+  'vec4 nb=texture2D(uNB,vHkW.xz/512.0);float na=texture2D(uNA,vHkW.xz/64.0).a;'+
+  'vec3 meadow=mix(mix(vec3(0.14,0.27,0.07),vec3(0.18,0.32,0.06),smoothstep(0.1,0.65,nb.g)),vec3(0.18,0.28,0.07),smoothstep(0.6,0.9,nb.g))*(0.78+0.44*nb.b);meadow=mix(meadow,vec3(0.34,0.32,0.15),smoothstep(0.72,0.95,na)*0.4);vec3 lawn=mix(vec3(0.17,0.33,0.06),vec3(0.28,0.47,0.10),0.5+0.5*st);vec3 tc=mix(meadow,lawn,cutL);tc=mix(tc,vec3(0.12,0.09,0.05),gm.b);tc=mix(tc,vec3(0.42,0.35,0.16),uGDry);'+
   // sown ground takes the colour of what grows there, so meadows show from far away
   'int gs=int(texelFetch(uGMask,ivec2(clamp(gu,0.0,0.9999)*vec2(textureSize(uGMask,0))),0).a*255.0+0.5);if(gs>0&&gs<='+PLANTS.length+')tc=mix(tc,uGSown[gs],0.08+0.55*smoothstep(15.0,80.0,vHkD));'+
-  'diffuseColor.rgb=mix(diffuseColor.rgb,tc*1.25,has*0.9);}';
+  'diffuseColor.rgb=mix(diffuseColor.rgb,tc*1.25,has*0.9);'+
+  // ambient occlusion: little light reaches the ground between tall blades, or the edge of a mown strip (the mask rises there)
+  'float close=1.0-smoothstep(25.0,90.0,vHkD);hkSp=mix(1.0,0.18,has);hkAO*=mix(1.0,mix(0.5,1.0,cutL*(1.0-0.75*smoothstep(0.05,0.09,gm.r))),has*close);diffuseColor.rgb*=mix(1.0,hkAO,0.55);}';
 const PATTERNS_GLSL={
   lawn:'float s=smoothstep(-0.2,0.2,sin(vHkW.x*1.43));f=1.0+(s-0.5)*0.13*fade+0.035*sin(vHkW.x*0.19+sin(vHkW.z*0.13)*1.6)*sin(vHkW.z*0.21);',
   grass:'f=1.0+0.07*sin(vHkW.x*0.19+sin(vHkW.z*0.15)*1.7)*sin(vHkW.z*0.23+sin(vHkW.x*0.11)*1.3)+0.035*fade*sin(vHkW.x*0.9+vHkW.z*0.3)*sin(vHkW.z*0.8-vHkW.x*0.2);',
@@ -181,17 +186,21 @@ const PATTERNS_GLSL={
 function patterned(mat,kind,t){
   const tri=t&&t.proj==='tri';
   mat.onBeforeCompile=sh=>{
-    sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vHkW;varying float vHkD;varying vec3 vHkN;')
-      .replace('#include <project_vertex>','#include <project_vertex>\nvec4 hkW=vec4(transformed,1.0);vec3 hkN=objectNormal;\n#ifdef USE_INSTANCING\nhkW=instanceMatrix*hkW;hkN=mat3(instanceMatrix)*hkN;\n#endif\nhkW=modelMatrix*hkW;vHkW=hkW.xyz;vHkD=-mvPosition.z;vHkN=normalize(mat3(modelMatrix)*hkN);');
-    let frag='#include <color_fragment>\n{float fade=clamp(1.0-vHkD/70.0,0.0,1.0);float f=1.0;'+PATTERNS_GLSL[kind]+'diffuseColor.rgb*=f;}'+(kind==='grass'||kind==='lawn'?GROUND_TINT:'');
+    sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vHkW;varying float vHkD;varying vec3 vHkN;varying float vHkL;')
+      .replace('#include <project_vertex>','#include <project_vertex>\nvHkL=position.y;vec4 hkW=vec4(transformed,1.0);vec3 hkN=objectNormal;\n#ifdef USE_INSTANCING\nhkW=instanceMatrix*hkW;hkN=mat3(instanceMatrix)*hkN;\n#endif\nhkW=modelMatrix*hkW;vHkW=hkW.xyz;vHkD=-mvPosition.z;vHkN=normalize(mat3(modelMatrix)*hkN);');
+    const leafy=!!t&&t.name==='leaves';
+    let frag='#include <color_fragment>\nfloat hkAO=1.0,hkR=0.9,hkSp=1.0,hkT='+(leafy?'0.5':'0.0')+';\n#ifdef USE_COLOR_ALPHA\nhkAO*=vColor.a;diffuseColor.rgb*=mix(1.0,vColor.a,0.6);\n#endif\n'+(leafy?'hkSp=0.3;hkAO*=mix(0.5,1.0,smoothstep(-0.9,0.6,vHkL));':'')+'{float fade=clamp(1.0-vHkD/70.0,0.0,1.0);float f=1.0;'+PATTERNS_GLSL[kind]+'diffuseColor.rgb*=f;}'+(kind==='grass'||kind==='lawn'?GROUND_TINT:'');
     if(t){
       Object.assign(sh.uniforms,{tHk:{value:surface(t.name)},uHkS:{value:1/t.scale},uHkOv:{value:new THREE.Color(t.over??0x9a958c)},uHkA:{value:t.amount??1}});
       frag+=tri?'{vec3 bw=pow(abs(normalize(vHkN)),vec3(4.0));bw/=bw.x+bw.y+bw.z+1e-4;vec4 tx=texture2D(tHk,vHkW.zy*uHkS)*bw.x+texture2D(tHk,vHkW.xz*uHkS)*bw.y+texture2D(tHk,vHkW.xy*uHkS)*bw.z;'
         :'{vec4 tx=texture2D(tHk,vHkW.xz*uHkS);';
-      frag+='diffuseColor.rgb*=mix(1.0,tx.r*2.0,uHkA);diffuseColor.rgb=mix(diffuseColor.rgb,uHkOv,tx.g);}';
+      frag+='diffuseColor.rgb*=mix(1.0,tx.r*2.0,uHkA);diffuseColor.rgb=mix(diffuseColor.rgb,uHkOv,tx.g);hkR=tx.b;hkAO*=tx.a;}';
+      if(!tri)frag+='hkR=clamp(hkR+(texture2D(uNB,vHkW.xz/190.0).r-0.5)*0.3,0.38,1.0);';   // worn and damp stretches, several metres wide
     }
-    sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vHkW;varying float vHkD;varying vec3 vHkN;'+(t?'uniform sampler2D tHk;uniform float uHkS;uniform vec3 uHkOv;uniform float uHkA;':''))
-      .replace('#include <color_fragment>',frag);
+    sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vHkW;varying float vHkD;varying vec3 vHkN;varying float vHkL;uniform sampler2D uNA;uniform sampler2D uNB;'+(t?'uniform sampler2D tHk;uniform float uHkS;uniform vec3 uHkOv;uniform float uHkA;':''))
+      .replace('#include <color_fragment>',frag).replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=hkR;').replace('#include <aomap_fragment>',AO_GLSL);
+    if(leafy)sh.fragmentShader=sh.fragmentShader.replace('#include <lights_fragment_end>',SSS_GLSL);
+    Object.assign(sh.uniforms,NOISE_U);
     if(kind==='grass'||kind==='lawn'){Object.assign(sh.uniforms,GROUND_U);sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nuniform sampler2D uGMask;uniform vec4 uGMaskB;uniform float uGDry;uniform vec3 uGSown['+(PLANTS.length+1)+'];')}
   };
   mat.customProgramCacheKey=()=>'hk-'+kind+(t?'-'+t.name+(tri?'t':'p'):'');mat.needsUpdate=true;
@@ -202,7 +211,7 @@ patterned(M.wall,'stone',{name:'concrete',scale:1.5,proj:'tri',amount:0.7});patt
 patterned(M.walk,'none',{name:'pavers',scale:2,over:0x6e6a63});patterned(M.path,'none',{name:'gravel',scale:1.6});
 patterned(M.hedge,'none',{name:'leaves',scale:0.9,proj:'tri'});patterned(M.leaf,'none',{name:'leaves',scale:1.3,proj:'tri'});
 patterned(M.trunk,'none',{name:'bark',scale:0.7,proj:'tri'});
-M.birch=L(0xe4e0d6);patterned(M.birch,'none',{name:'bark',scale:0.5,proj:'tri',amount:0.9});patterned(M.fence,'none',{name:'wood',scale:1.2,proj:'tri',amount:0.6});
+M.birch=S_(0xe4e0d6);patterned(M.birch,'none',{name:'bark',scale:0.5,proj:'tri',amount:0.9});patterned(M.fence,'none',{name:'wood',scale:1.2,proj:'tri',amount:0.6});
 patterned(M.soil,'none',{name:'soil',scale:1.5});patterned(M.wallCap,'none',{name:'concrete',scale:1.2,proj:'tri'});
 const LEAF=[0x3f7f35,0x356f2f,0x4f8c3a,0x5a8f2e];
 const SNOW_C=new THREE.Color(0xdbe2ec);
@@ -415,7 +424,7 @@ async function finishWorld(B,route,start,extra){
 }
 
 // ---------- playground: grass and ramps
-const rampMat=new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide});patterned(rampMat,'none',{name:'concrete',scale:2.5,proj:'tri'});
+const rampMat=new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide});patterned(rampMat,'none',{name:'concrete',scale:2.5,proj:'tri'});
 // ramp from a profile [[x,y],...] along the travel direction ang, width W, centered at (cx,cz)
 function addRamp(B,cx,cz,ang,prof,W){
   const L=prof[prof.length-1][0],dx=Math.sin(ang),dz=Math.cos(ang),rx=dz,rz=-dx;
@@ -468,12 +477,11 @@ async function buildPlayground(){
 
 // ---------- the grass field: rolling hills with nothing but grass, to bring to life (docs/biodiversity.md)
 async function buildMeadow(){
+  // every landscape has its own hills and lake, from a seed that stays with it until the player starts over
+  const hills=makeHills(+(store.get('hk-falt-seed')||1),360);
   const half=360,pad=170,s=6,n=Math.ceil((half+pad)*2/s)+1,x0=-(half+pad),heights=new Float32Array(n*n);
-  for(let j=0;j<n;j++)for(let i=0;i<n;i++){const x=x0+i*s,z=x0+j*s,d=Math.hypot(x,z);
-    // crest to crest 90-200 m, which suits pumping; flat around the start
-    const h=3.6*Math.sin(x*0.036+1.3*Math.sin(z*0.011))+3.2*Math.sin(z*0.041+1.1*Math.sin(x*0.013+2))+5*Math.sin(x*0.012+z*0.009+1)*Math.sin(z*0.014-x*0.005+0.6)+0.9*Math.sin(x*0.07+z*0.05);
-    heights[j*n+i]=h*Math.min(1,Math.max(0,(d-14)/70))}
-  TER={s,x0,z0:x0,nx:n,nz:n,heights,sea:-1e9,base:0,minX:x0,maxX:x0+(n-1)*s,minZ:x0,maxZ:x0+(n-1)*s};
+  for(let j=0;j<n;j++)for(let i=0;i<n;i++)heights[j*n+i]=hills.h(x0+i*s,x0+j*s);
+  const lake=hills.lake;TER={s,x0,z0:x0,nx:n,nz:n,heights,lake,bed:hills.bed,sea:lake.y+0.05,base:0,minX:x0,maxX:x0+(n-1)*s,minZ:x0,maxZ:x0+(n-1)*s};
   const B=newBuilder('falt',-half,half,-half,half);
   world.add(terrainMesh([],-half,half,-half,half));
   B.regions.push({x0:-half,x1:half,z0:-half,z1:half,h0:0.75,h1:1.3});
@@ -483,6 +491,8 @@ async function buildMeadow(){
   g.tex.clearUpdateRanges();g.tex.needsUpdate=true;
   w.eco=new Eco({parent:world,b:w,grass:g,hAt,mats:{leaf:M.leaf,trunk:M.trunk,birch:M.birch},phone:IS_PHONE,store,addTree:ecoTree,on:ecoEvent,paint:mapPaint});
   w.eco.load();g.softEdges(0.62);
+  const wet=[];for(let x=-half-150;x<half+150;x+=30)for(let z=-half-150;z<half+150;z+=30)if([[0,0],[10,0],[-10,0],[0,10],[0,-10]].some(([a,b])=>hills.bed(x+a,z+b)<lake.y))wet.push(new THREE.Vector3(x,lake.y,z));
+  w.water=new Water(lake.y,wet,2*(half+pad),IS_PHONE?0.3:0.5);world.add(w.water.mesh);
   try{if(renderer.compileAsync)await renderer.compileAsync(scene,camera)}catch(e){}
   return w;
 }
@@ -503,8 +513,12 @@ function ecoEvent(type,d){
 }
 // with sowing on, seeds fall behind the board onto the ground it has just mown (or mown before)
 let sowOk=0;
+function spray(dt,sp,fx,fz,agl){
+  // spray from the lake
+  if(TER&&TER.lake&&agl<1.2&&sp>3&&hAt(P.x,P.z)<TER.sea){const n=Math.min(5,Math.round(sp*dt*9+Math.random()*0.6));for(let q=0;q<n;q++){const s=Math.random()<0.5?-1:1,o=curShape.hw*(0.6+Math.random()*0.5)*s,v=0.75+Math.random()*0.25;spawn(P.x-fx*Math.random()*1.2+fz*o,0.06,P.z-fz*Math.random()*1.2-fx*o,P.vx*0.45+fz*s*(1+Math.random()*sp*0.13),1+Math.random()*sp*0.13,P.vz*0.45-fx*s*(1+Math.random()*sp*0.13),v*2.3,v*2.5,v*2.6)}}if(agl>1.4||sp<1.5||mount.R<1)return;
+}
 function sowing(dt,sp,fx,fz,agl){
-  sowOk=Math.max(0,sowOk-dt);if(agl>1.4||sp<1.5||mount.R<1)return;
+  sowOk=Math.max(0,sowOk-dt);
   const e=W.eco,n=e.sowAt(P.x-fx*0.9,P.z-fz*0.9,fx,fz,sp*dt,curShape.hw);
   if(n<=0)return;sowOk=0.5;
   tmpC.set(PLANTS[e.sel].col);for(let q=0;q<Math.min(6,2*n);q++)spawn(P.x-fx*1.1+(Math.random()-0.5),0.35+agl*0.3,P.z-fz*1.1+(Math.random()-0.5),P.vx*0.35+(Math.random()-0.5)*4,1+Math.random()*1.6,P.vz*0.35+(Math.random()-0.5)*4,tmpC.r,tmpC.g,tmpC.b);
@@ -759,12 +773,19 @@ function osmToWorld(osm,name){
 // ground surface that follows the height; surface colors are painted per vertex
 const AREA_COL={grass:0x88a846,park:0x88a846,scrub:0x7f9a46,wood:0x34502a,water:0x4f8fbf,pitch:0x62a445,paved:0xbab4a8,flower:0x5a3c27,sand:0xd8c493,rock:0x8a8780,snow:0xcdd6e2,heath:0x8b8a55,wetland:0x5a6b3f};
 let terMat=null;
+// how open to the sky each point of the height grid is, 1 = flat or a crest, lower in hollows and at the foot of slopes
+function terrainAO(T){
+  const{nx,nz,s,heights:h}=T,out=new Float32Array(nx*nz),R=[Math.max(1,Math.round(8/s)),Math.max(2,Math.round(24/s))],D8=[[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]];
+  for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){const y=h[j*nx+i];let o=0;
+    for(const[a,b]of D8){let m=0;for(const r of R){const q=h[Math.min(nz-1,Math.max(0,j+b*r))*nx+Math.min(nx-1,Math.max(0,i+a*r))];m=Math.max(m,(q-y)/(r*s*(a&&b?1.414:1)))}o+=m/Math.sqrt(1+m*m)}
+    out[j*nx+i]=Math.max(0.4,1-o/8*1.9)}
+  return out}
 function terrainMesh(areas,minX,maxX,minZ,maxZ){
-  if(!terMat){terMat=new THREE.MeshLambertMaterial({color:0xffffff,vertexColors:true});patterned(terMat,'grass',GROUND_T)}
+  if(!terMat){terMat=new THREE.MeshStandardMaterial({color:0xffffff,vertexColors:true});patterned(terMat,'grass',GROUND_T)}
   const st=TER.s/2,x0=Math.max(TER.minX,minX-160),x1=Math.min(TER.maxX,maxX+160),z0=Math.max(TER.minZ,minZ-160),z1=Math.min(TER.maxZ,maxZ+160);
   const nx=Math.floor((x1-x0)/st)+1,nz=Math.floor((z1-z0)/st)+1;
-  const pos=new Float32Array(nx*nz*3),col=new Float32Array(nx*nz*3),c=new THREE.Color(0x5c973c);
-  const sea=new THREE.Color(AREA_COL.water);
+  const pos=new Float32Array(nx*nz*3),col=new Float32Array(nx*nz*3),c=new THREE.Color(0x5c973c),AO=terrainAO(TER);
+  const sea=new THREE.Color(TER.lake?0x5f5a3a:AREA_COL.water);   // the lake has real water (render/water.js) and a muddy shore
   // bare ground by climate and height: sand in deserts, lush in the tropics; fell, rock and snow above the tree line
   if(TER.zone==='desert')c.setHex(0xcdb382);else if(TER.zone==='dry')c.setHex(0x9d9558);else if(TER.zone==='tropic')c.setHex(0x4f8a35);else if(TER.zone==='north'||TER.zone==='arctic')c.setHex(0x4f6f36);
   if(TER.urban)c.setHex(0x8e8a83);
@@ -781,7 +802,12 @@ function terrainMesh(areas,minX,maxX,minZ,maxZ){
       const sn=covers?snowAmt(pos[k+1]+TER.base):0;col[k]=c.r+(cSnow.r-c.r)*sn;col[k+1]=c.g+(cSnow.g-c.g)*sn;col[k+2]=c.b+(cSnow.b-c.b)*sn}}}}
   const idx=new Uint32Array((nx-1)*(nz-1)*6);let q=0;
   for(let j=0;j<nz-1;j++)for(let i=0;i<nx-1;i++){const a=j*nx+i,b=a+1,cI=a+nx,dI=cI+1;idx[q++]=a;idx[q++]=cI;idx[q++]=b;idx[q++]=b;idx[q++]=cI;idx[q++]=dI}
-  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setAttribute('color',new THREE.BufferAttribute(col,3));g.setIndex(new THREE.BufferAttribute(idx,1));g.computeVertexNormals();g._own=true;
+  // colour with the ambient occlusion in the alpha channel (the mesh is half the grid's step)
+  const col4=new Float32Array(nx*nz*4);
+  for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){const k=j*nx+i,u=Math.min(TER.nx-1.001,(x0-TER.x0)/TER.s+i/2),v=Math.min(TER.nz-1.001,(z0-TER.z0)/TER.s+j/2),a=Math.floor(u),b=Math.floor(v),p=u-a,w=v-b,n=b*TER.nx+a;
+    col4[k*4]=col[k*3];col4[k*4+1]=col[k*3+1];col4[k*4+2]=col[k*3+2];col4[k*4+3]=(AO[n]*(1-p)+AO[n+1]*p)*(1-w)+(AO[n+TER.nx]*(1-p)+AO[n+TER.nx+1]*p)*w;
+    if(TER.lake&&pos[k*3+1]<TER.lake.y+0.5)pos[k*3+1]=TER.bed(pos[k*3],pos[k*3+2])}   // the bed of the lake; the board rides on the surface (physics keeps the grid)
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setAttribute('color',new THREE.BufferAttribute(col4,4));g.setIndex(new THREE.BufferAttribute(idx,1));g.computeVertexNormals();g._own=true;
   // Split into 8×8 tiles sharing the vertex data, each with its own bounds, so tiles outside the
   // camera's view (behind and beside it) are skipped. How far you can see ahead does not change.
   const grp=new THREE.Group(),T=8,ti=Math.ceil((nx-1)/T),tj=Math.ceil((nz-1)/T),P2=g.attributes.position,N2=g.attributes.normal;
@@ -1067,7 +1093,7 @@ const board=new THREE.Group();board.rotation.order='YXZ';scene.add(board);
 let laserFX=null,parts=null,edgeMat=null,glowMat=null,glow2Mat=null,thrMat=null,curShape=SHAPES.arrow;
 const rider=new THREE.Group();board.add(rider);
 const suitMat=new THREE.MeshLambertMaterial({color:cfg.suit}),skin=new THREE.MeshLambertMaterial({color:0xf0c8a0}),helmMat=new THREE.MeshStandardMaterial({color:cfg.blade,roughness:0.3,metalness:0.4});
-const visor=new THREE.MeshStandardMaterial({color:0x101418,roughness:0.15,metalness:0.8});
+const visor=new THREE.MeshStandardMaterial({color:0x101418,roughness:0.15,metalness:0.8});shine(helmMat,visor);
 // the rider stands sideways (left foot forward) and is animated every frame
 const RIDER=createRider({suit:suitMat,skin,helm:helmMat,visor,shoe:new THREE.MeshLambertMaterial({color:0x26282c})});rider.add(RIDER.root);
 // the rider's body (Quaternius, CC0), driven by the skeleton above; the box rider shows until it has loaded
@@ -1119,7 +1145,7 @@ function buildBoard(){
   const tex=deckTexture();tex.repeat.set(1/bw,1/bh);tex.offset.set(-bb.min.x/bw,-bb.min.y/bh);
   geo.rotateX(-Math.PI/2);geo.rotateY(Math.PI);geo.translate(0,-0.035,0);
   const capMat=new THREE.MeshStandardMaterial({map:tex,roughness:0.4,metalness:0.25});
-  edgeMat=new THREE.MeshStandardMaterial({color:0xdfe7ee,metalness:0.6,roughness:0.2,emissive:cfg.blade,emissiveIntensity:0.3});
+  edgeMat=new THREE.MeshStandardMaterial({color:0xdfe7ee,metalness:0.6,roughness:0.2,emissive:cfg.blade,emissiveIntensity:0.3});shine(edgeMat);
   parts=new THREE.Group();
   parts.add(new THREE.Mesh(geo,[capMat,edgeMat]));
   const sg=new THREE.ShapeGeometry(shape,24);sg.rotateX(-Math.PI/2);sg.rotateY(Math.PI);
@@ -1565,6 +1591,7 @@ function mow(dt){
     }
   }
   touchedGrass=touched>0;
+  if(eco)spray(dt,sp,fx,fz,agl);
   if(eco&&eco.sow)sowing(dt,sp,fx,fz,agl);   // the blades in front, the seeds behind
   // riding on snow throws powder
   if(W.snowAt&&sp>5&&agl<1&&W.snowAt(P.x,P.z))for(let q=0;q<Math.min(6,sp*0.25);q++){const side=Math.random()<0.5?1:-1;spawn(P.x-fx*HL+fz*side*HW,0.15,P.z-fz*HL-fx*side*HW,fz*side*(1+Math.random()*3)-P.vx*0.15,1+Math.random()*2.5,-fx*side*(1+Math.random()*3)-P.vz*0.15,0.92,0.95,1,6)}
@@ -1612,7 +1639,7 @@ let ecoArm=false;
 function renderEcoInfo(){
   const e=W&&W.eco,s=e?e.stats():null,box=$('ecoInfo');box.innerHTML='';if(!s||!s.plants)return;
   box.appendChild(mkE('p','help','Ditt fält: '+W.eco.balance().toFixed(1).replace('.',',')+' % i balans, '+s.species+' av '+PLANTS.length+' arter, '+s.plants+' växter, '+s.points+' poäng. Livet sprider sig själv på '+s.plots+' av '+s.total+' rutor.'));
-  const b=mkE('button','pill',ecoArm?'Tryck igen: allt blir gräs':'Börja om från gräs');b.onclick=async()=>{if(!ecoArm){ecoArm=true;renderEcoInfo();return}ecoArm=false;W.eco.dirty=false;Eco.forget(store);W.eco.dirty=false;await whileBuilding(buildMeadow);placePlayer();renderEcoInfo()};box.appendChild(b);
+  const b=mkE('button','pill',ecoArm?'Tryck igen: allt blir gräs':'Börja om från gräs');b.onclick=async()=>{if(!ecoArm){ecoArm=true;renderEcoInfo();return}ecoArm=false;W.eco.dirty=false;Eco.forget(store);store.set('hk-falt-seed',String(1+Math.floor(Math.random()*1e6)));W.eco.dirty=false;await whileBuilding(buildMeadow);placePlayer();renderEcoInfo()};box.appendChild(b);
 }
 function showBest(){const s=currentKey();const b=bestFor(s);$('best').textContent=b?('Bästa snabbtävling här: '+fmt(b.time)):''}
 const TIERWORD={grass:'högt gräs',bush:'buskar',hedge:'häckar',fence:'staket',small:'små träd',big:'stora träd'};
@@ -2156,7 +2183,8 @@ const GT={knock:11,landTilt:0.2,cutLoss:1};   // landTilt: board up-component be
 if(/[?&]tune=1/.test(location.search))import('./dev/tune.js').then(m=>m.openTuning(GT));
 // level-of-detail centre: where the sun's shadow box is (around the player and a bit ahead), the map centre in the menu
 function lodTick(force){if(!W||!W.lods)return;const menu=state==='menu';lodUpdate(W.lods,menu?0:P.x+Math.sin(P.h)*25,menu?0:P.z+Math.cos(P.h)*25,force)}
-let last=performance.now(),fovNow=62,farOn=null;const perf={acc:0,n:0,win:0,fps:60,good:0};let showFps=store.get('hk-fps')!=='0';
+let last=performance.now(),fovNow=62,farOn=null;const motes=createMotes(IS_PHONE?150:600),_keep=new THREE.Vector3(),REDUCED=window.matchMedia('(prefers-reduced-motion: reduce)').matches;scene.add(motes.mesh);
+const perf={acc:0,n:0,win:0,fps:60,good:0};let showFps=store.get('hk-fps')!=='0';
 let edgeTold=false;
 function frame(t){
   if(building||!W){requestAnimationFrame(frame);last=t;return}
@@ -2167,7 +2195,7 @@ function frame(t){
   perf.acc+=rawDt;perf.n++;perf.win+=rawDt;
   if(perf.win>=0.5){const avg=perf.acc/perf.n;perf.fps=Math.round(1/avg);perf.acc=0;perf.n=0;perf.win=0;
     if(state==='menu'||benchLock){perf.good=0}
-    else if(avg>1/52){perf.good=0;if(POST.on&&t-postT>8000){POST.set(false);postT=t}else if(shadowLvl>1)setShadowLvl(shadowLvl-1);else if(grassQ>0)setGrassQ(grassQ-1);else if(prNow>PR_FLOOR){prNow=Math.max(PR_FLOOR,prNow-0.25);renderer.setPixelRatio(prNow);resize()}}
+    else if(avg>1/52){perf.good=0;if(POST.on&&t-postT>8000){POST.set(false);postT=t}else if(W.water&&W.water.on&&W.water.u.uOn.value&&IS_PHONE)W.water.on=false;else if(shadowLvl>1)setShadowLvl(shadowLvl-1);else if(grassQ>0)setGrassQ(grassQ-1);else if(prNow>PR_FLOOR){prNow=Math.max(PR_FLOOR,prNow-0.25);renderer.setPixelRatio(prNow);resize()}}
     else if(avg<1/57.5){perf.good++;if(perf.good>=8){perf.good=0;if(prNow<PR_CAP){prNow=Math.min(PR_CAP,prNow+0.25);renderer.setPixelRatio(prNow);resize()}else if(grassQ<GRASS_QMAX)setGrassQ(grassQ+1);else if(shadowLvl<SHADOW_MAX)setShadowLvl(shadowLvl+1);else if(POST_OK&&!POST.on&&t-postT>8000){POST.set(true);postT=t}}}
     else perf.good=0;
     if(showFps)$('fps').textContent=perf.fps+' fps';}
@@ -2317,11 +2345,12 @@ function frame(t){
   {const c=mount.D>0.6&&!bail?Math.max(0.03,P.y-P.gy-0.12):9;W.grass.under(P.x,P.z,fx,fz,curShape.hw+0.12,curShape.hl+0.12,c);if(W.eco)W.eco.u.uB.value.w=c}
   if(import.meta.env.DEV&&window.__hkCam)window.__hkCam(camera,board);
   if(W.grass)W.grass.update(camera,t/1000,SUN_DIR);
-  sky.position.copy(camera.position);
+  sky.position.copy(camera.position);SKY_U.uSkyT.value=t/1000;motes.update(t/1000,renderer.domElement.height,hAt(camera.position.x,camera.position.z),snowy_);motes.mesh.visible=state!=='menu';
   if(state==='menu'||state==='garage')placeSun(state==='garage'?P.x:0,0,state==='garage'?P.z:0);else placeSun(P.x+Math.sin(P.h)*22,P.gy,P.z+Math.cos(P.h)*22);
   if(riderModel){riderModel.update(runPose);gripBoard()}
   lodTick();
-  {const endR=Perf.mark('render');if(POST.on&&!benchLock)POST.render(dt);else renderer.render(scene,camera);endR()}
+  {const endR=Perf.mark('render');if(W.water)W.water.update(renderer,scene,camera,t/1000,[...W.grass.meshes,motes.mesh],sky);
+    if(POST.on&&!benchLock){POST.aim(rawDt,playing&&!REDUCED?clamp((sp-8)/14,0,1):0,_keep.set(P.x,P.y+0.8,P.z));POST.render(dt)}else renderer.render(scene,camera);endR()}
   Perf.frameEnd(renderer,rawDt);
 }
 requestAnimationFrame(frame);

@@ -11,6 +11,7 @@
 // writes into the mask, so cut strips are crisp and persistent.
 // The grid is divided into tiles of TILE x TILE blades; each frame only tiles inside the view are drawn, nearest first.
 import * as THREE from 'three';
+import { NOISE_U } from '../render/noise.js';
 
 export const CELL = 0.5;
 export const MAX_H = 1.6;
@@ -45,9 +46,8 @@ uniform float uR0; uniform float uR1; uniform float uWidth; uniform vec3 uSun; u
 uniform vec4 uBoard; uniform vec3 uBoardS;   // the board: x,z and direction; half width, half length, height of its underside
 uniform vec4 uWake; uniform float uWakeA; uniform vec4 uGust;   // wake: board x,z and direction, strength; gust: x,z, radius, strength
 varying vec3 vGCol; varying float vGT;
+uniform sampler2D uNA; uniform sampler2D uNB;            // noise maps, see render/noise.js
 float gh(vec2 p){ vec3 q=fract(vec3(p.xyx)*0.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
-float vnoise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);
-  return mix(mix(gh(i),gh(i+vec2(1,0)),f.x),mix(gh(i+vec2(0,1)),gh(i+vec2(1,1)),f.x),f.y); }
 float terH(vec2 p){ if(uHasTer<0.5) return 0.0;
   vec2 f=clamp((p-uTerB.xy)/uTerB.z,vec2(0.0),uTerN-1.001); ivec2 i=ivec2(floor(f)); vec2 a=fract(f);
   float h00=texelFetch(uTer,i,0).r,h10=texelFetch(uTer,i+ivec2(1,0),0).r,h01=texelFetch(uTer,i+ivec2(0,1),0).r,h11=texelFetch(uTer,i+ivec2(1,1),0).r;
@@ -76,9 +76,10 @@ function bladeMaterial(uniforms, kind) {
         // soft edges (see softEdges): beside a cut the mask rises slowly, but the grass there stands at full height
         if(uTall>0.0) m.r=max(m.r,mix(m.r,uTall,smoothstep(0.09,0.13,m.r)*(1.0-smoothstep(0.24,0.34,m.r))));
         float inside=step(0.0,muv.x)*step(muv.x,1.0)*step(0.0,muv.y)*step(muv.y,1.0);
-        // variation: clumps (about 4 m), tufts (about 1 m) and the odd low patch, so the field is not uniform
-        float clump=vnoise(bp*0.26), tuft=vnoise(bp*0.95+3.7), patchy=vnoise(bp*0.06+11.0);
-        float hv=mix(0.55,1.1,smoothstep(0.15,0.85,clump))*(0.85+0.3*tuft)*mix(0.45,1.0,smoothstep(0.18,0.4,patchy));
+        // variation: clumps (about 4 m), tufts (about 1 m), low patches and whole slopes that grow taller or shorter
+        vec4 nA=textureLod(uNA,bp/64.0,0.0), nB=textureLod(uNB,bp/512.0,0.0);
+        float clump=nA.r, tuft=nA.g, patchy=nB.r, swell=nB.a;
+        float hv=mix(0.55,1.1,smoothstep(0.15,0.85,clump))*(0.85+0.3*tuft)*mix(0.45,1.0,smoothstep(0.18,0.4,patchy))*mix(0.72,1.2,smoothstep(0.2,0.8,swell));
         float seed=step(0.94,gh(cid+21.7));                      // a few tall stalks with seed heads
         float h=m.r*${MAX_H.toFixed(2)}*inside*(0.6+0.5*gh(cid+3.1))*hv*(1.0+seed*0.3);
         h=min(h,m.r*${MAX_H.toFixed(2)}*1.25);                    // tallest stalks about 2 m, never a wall at eye height
@@ -92,14 +93,14 @@ function bladeMaterial(uniforms, kind) {
           h=mix(min(h,uBoardS.z),h,smoothstep(0.0,0.45,e)); }
         float cutLawn=step(m.r,0.09);              // short, freshly mown lawn
         float yaw=gh(cid+7.7)*6.2831;
-        float clumpLean=vnoise(bp*0.2+5.0)*6.2831;   // tufts lean together
+        float clumpLean=nA.b*9.42;   // tufts lean together
         vec2 across=vec2(cos(yaw),sin(yaw));
         // lean: random direction, plus mown blades lie down along the cut direction
         float cutDir=m.g*6.2831;
         vec2 lean=mix(vec2(cos(yaw*1.7),sin(yaw*1.7)),vec2(cos(clumpLean),sin(clumpLean)),0.6)*(0.15+0.5*gh(cid+9.1)*tuft);
         lean=mix(lean,vec2(sin(cutDir),cos(cutDir))*0.9,cutLawn);
         float t=position.y;
-        float wind=(vnoise(bp*0.08+uTime*vec2(0.35,0.2))-0.5)*1.6*(1.0-cutLawn);
+        float wind=(textureLod(uNB,bp/400.0+uTime*vec2(0.0110,0.0063),0.0).r-0.5)*1.9*(1.0-cutLawn);   // gusts roll over the field
         vec2 sway=vec2(wind,wind*0.6)*0.35+lean;
         // the board's wake: a bow wave that opens like a V behind it and settles again
         { vec2 wr=bp-uWake.xy, side=vec2(uWake.w,-uWake.z); float back=-dot(wr,uWake.zw), wc=dot(wr,side), bk=max(back,0.0);
@@ -107,7 +108,7 @@ function bladeMaterial(uniforms, kind) {
           sway+=(side*sign(wc)-uWake.zw*0.35)*exp(-q*q-bk*0.11)*smoothstep(-1.5,0.5,back)*uWakeA*(1.0-cutLawn);
           // a ring that runs out through the grass from a soft landing
           vec2 gr2=bp-uGust.xy; float gl=length(gr2)+0.01, gq=(gl-uGust.z)/1.6; sway+=gr2/gl*exp(-gq*gq)*uGust.w*(1.0-cutLawn); }
-        vec3 objectNormal=normalize(vec3(across.y*0.3,1.0,-across.x*0.3));
+        float nl=0.3*(1.0-cutLawn); vec3 objectNormal=normalize(vec3(across.y*nl,1.0,-across.x*nl));
         vGT=t;
       `)
       .replace('#include <begin_vertex>', `
@@ -118,15 +119,15 @@ function bladeMaterial(uniforms, kind) {
         transformed.y+=h*t*(1.0-0.25*length(sway)*t);
         if(h<0.01) transformed=vec3(0.0,-1000.0,0.0);
         // colour: dark roots, light tips, large patches of hue, mown stripes, burnt by the laser
-        float patchN=vnoise(bp*0.035)*0.7+vnoise(bp*0.15)*0.3;
+        float patchN=nB.b;
         vec3 root=mix(vec3(0.05,0.12,0.02),vec3(0.08,0.14,0.02),patchN);
         // tips: blue-green, fresh yellow-green and olive fields, darker in dense clumps
-        float hueN=vnoise(bp*0.05+7.0);
-        vec3 tipA=vec3(0.18,0.44,0.14), tipB=vec3(0.40,0.54,0.10), tipC=vec3(0.36,0.42,0.12);
-        vec3 tip=mix(mix(tipA,tipB,smoothstep(0.2,0.6,hueN)),tipC,smoothstep(0.6,0.9,hueN));
+        float hueN=nB.g;
+        vec3 tipA=vec3(0.22,0.46,0.13), tipB=vec3(0.40,0.54,0.10), tipC=vec3(0.36,0.42,0.12);
+        vec3 tip=mix(mix(tipA,tipB,smoothstep(0.1,0.65,hueN)),tipC,smoothstep(0.6,0.9,hueN));
         tip*=0.85+0.3*gh(cid+31.0)-0.12*clump;
         // dry tips here and there, seed heads golden
-        tip=mix(tip,vec3(0.62,0.58,0.30),smoothstep(0.72,0.95,vnoise(bp*0.12+2.0))*0.6);
+        tip=mix(tip,vec3(0.62,0.58,0.30),smoothstep(0.72,0.95,nA.a)*0.6);
         vec3 col=mix(root,tip,smoothstep(0.0,1.0,t));
         col=mix(col,vec3(0.70,0.60,0.32),seed*smoothstep(0.8,1.0,t));
         // dry climates: straw-coloured grass
@@ -134,12 +135,18 @@ function bladeMaterial(uniforms, kind) {
         vec2 vd=normalize(bp-uCam.xz+1e-4);
         float stripe=dot(vd,vec2(sin(cutDir),cos(cutDir)));
         vec3 lawn=mix(vec3(0.17,0.34,0.06),vec3(0.30,0.50,0.11),0.5+0.5*stripe);
-        col=mix(col,lawn*mix(0.85,1.0,t),cutLawn);
+        col=mix(col,lawn*mix(0.95,1.08,t),cutLawn);
         col=mix(col,mix(vec3(0.08,0.06,0.04),vec3(0.35,0.22,0.08),t),m.b);
         // sunlight through the blades when looking toward the sun
         vec3 vdir=normalize(transformed-uCam);
-        float back=pow(max(0.0,dot(vdir,uSun)),3.0)*t*0.5*(1.0-cutLawn);
-        vGCol=col+vec3(0.45,0.5,0.08)*back;
+        float back=pow(max(0.0,dot(vdir,uSun)),3.0)*t*(1.0-cutLawn);
+        vGCol=col*(1.0+vec3(0.9,0.95,0.1)*back)+vec3(0.34,0.38,0.05)*back;
+        // gloss along the blade, as on hair: how rough it is varies over the field, so the wind draws bright bands
+        vec3 tang=normalize(vec3(sway.x*2.0*t,1.0,sway.y*2.0*t)), hv2=normalize(uSun-vdir);
+        float th=dot(tang,hv2), gloss=mix(0.05,0.34,smoothstep(0.35,0.75,nA.a*0.5+nB.g*0.5));
+        vGCol+=vec3(1.0,0.97,0.82)*pow(max(0.0,1.0-th*th),mix(14.0,40.0,gloss*3.0))*gloss*t*(1.0-uDry*0.6);
+        // ambient occlusion: dark between the blades, darkest in dense clumps and where mown ground meets the tall grass
+        vGCol*=mix(mix(0.74,0.6,clump),1.0,smoothstep(0.0,0.7,t+cutLawn*0.55))*(1.0-0.4*cutLawn*smoothstep(0.05,0.09,m.r));
       `);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGCol; varying float vGT;')
@@ -179,7 +186,7 @@ export class GrassField {
     const terTex = ter ? new THREE.DataTexture(Float32Array.from(ter.heights), ter.nx, ter.nz, THREE.RedFormat, THREE.FloatType) : new THREE.DataTexture(new Float32Array(1), 1, 1, THREE.RedFormat, THREE.FloatType);
     terTex.needsUpdate = true;
     this.terTex = terTex;
-    this.uniforms = {
+    this.uniforms = { ...NOISE_U,
       uMask: { value: this.tex }, uMaskB: { value: new THREE.Vector4(this.x0, this.z0, 1 / (this.w * CELL), 1 / (this.h * CELL)) },
       uTer: { value: terTex }, uTerB: { value: new THREE.Vector4(ter ? ter.x0 : 0, ter ? ter.z0 : 0, ter ? ter.s : 1, 0) },
       uTerN: { value: new THREE.Vector2(ter ? ter.nx : 1, ter ? ter.nz : 1) }, uHasTer: { value: ter ? 1 : 0 },

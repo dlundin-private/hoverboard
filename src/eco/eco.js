@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { PLANTS, WOODY, flowerGeometry } from './species.js';
 import { CELL } from '../world/grassfield.js';
+import { SSS_GLSL } from '../render/surface.js';
 
 export const PLOT = 36;                               // metres
 const ESTABLISHED = { flower: 6, bush: 2, tree: 1 };  // grown plants a plot needs before a species counts there
@@ -32,7 +33,7 @@ function plantMaterial(uT) {
         vec2 w=aAt.xz-uB.xy; float near=1.0-smoothstep(0.6,2.4,length(w)); transformed.xz+=normalize(w+0.001)*near*uB.z*k*0.9; transformed.y*=1.0-near*uB.z*0.55;
         transformed.y=mix(min(transformed.y,uB.w),transformed.y,smoothstep(0.9,1.5,length(w)));   // never up through the board
         transformed+=aAt.xyz;`);
-    sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal=normalize(vNormal);');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal=normalize(vNormal);').replace('#include <lights_fragment_end>', SSS_GLSL.replace('hkT', '0.8'));   // petals and leaves let the sun through
   };
   mat.customProgramCacheKey = () => 'hk-eco-plant';
   return mat;
@@ -54,6 +55,9 @@ export class Eco {
     this.u = { uT: { value: 0 }, uB: { value: new THREE.Vector4() } };
     this.sow = false; this.sel = -1;   // sel: the species in the board's capsule, -1 = empty
     this.dist = 0; this.nextWoody = 0;
+    // plots that are mostly water do not count toward the balance
+    this.land = Array.from({ length: this.nx * this.nz }, (_, k) => { let n = 0; for (let a = 0; a < 6; a++) for (let c = 0; c < 6; c++) if (this.soil(o.b.minX + ((k % this.nx) + (a + 0.5) / 6) * PLOT, o.b.minZ + (Math.floor(k / this.nx) + (c + 0.5) / 6) * PLOT)) n++; return n >= 12; });
+    this.landN = this.land.filter(Boolean).length || 1;
     this.build(); this.clear();
   }
 
@@ -85,6 +89,8 @@ export class Eco {
   }
 
   plotAt(x, z) { const i = Math.floor((x - this.b.minX) / PLOT), j = Math.floor((z - this.b.minZ) / PLOT); return i < 0 || j < 0 || i >= this.nx || j >= this.nz ? -1 : j * this.nx + i; }
+  /** Is there ground to grow on here? Not in the lake. */
+  soil(x, z) { const k = this.grass.idx(x, z); return k >= 0 && this.grass.data[k * 4] > 0; }
   cellAt(x, z) { return Math.floor(z - this.b.minZ) * this.gw + Math.floor(x - this.b.minX); }
   mown(x, z) { const k = this.grass.idx(x, z); if (k < 0) return false; const v = this.grass.data[k * 4]; return v > 0 && v <= MOWN; }
 
@@ -103,7 +109,7 @@ export class Eco {
   /** Puts a plant in the ground. born: eco time (default now). Returns the plant or null if there is no room. */
   plant(sp, x, z, born = this.u.uT.value, quiet = false) {
     const b = this.b, p = PLANTS[sp], pi = this.plotAt(x, z);
-    if (pi < 0 || x < b.minX + 2 || x > b.maxX - 2 || z < b.minZ + 2 || z > b.maxZ - 2) return null;
+    if (pi < 0 || x < b.minX + 2 || x > b.maxX - 2 || z < b.minZ + 2 || z > b.maxZ - 2 || !this.soil(x, z)) return null;
     if (this.all.length >= this.cap && (quiet || !this.thin())) return null;
     const q = { sp, x, z, y: this.hAt(x, z), born, plot: pi, grown: false, alive: true };
     if (p.kind === 'flower') {
@@ -283,9 +289,9 @@ export class Eco {
   static forget(store) { store.set(SAVE, ''); }
 
   /** How far the field is from monoculture to balance, 0-100: a plot is in balance with five species. */
-  balance() { let s = 0; for (const k of this.kinds) s += Math.min(1, k / 5); return (100 * s) / this.kinds.length; }
+  balance() { let s = 0; this.kinds.forEach((k, i) => { if (this.land[i]) s += Math.min(1, k / 5); }); return (100 * s) / this.landN; }
 
   /** What the menu and the HUD show. */
-  stats() { const n = new Set(this.all.map((q) => q.sp)).size, next = PLANTS[this.open]; return { species: n, points: this.points, plants: this.all.length, plots: this.kinds.reduce((a, k) => a + (k >= 3 ? 1 : 0), 0), total: this.nx * this.nz, next: next || null, from: this.open ? PLANTS[this.open - 1].need : 0 }; }
+  stats() { const n = new Set(this.all.map((q) => q.sp)).size, next = PLANTS[this.open]; return { species: n, points: this.points, plants: this.all.length, plots: this.kinds.reduce((a, k) => a + (k >= 3 ? 1 : 0), 0), total: this.landN, next: next || null, from: this.open ? PLANTS[this.open - 1].need : 0 }; }
 }
 const _d = new THREE.Object3D(), _c = new THREE.Color();

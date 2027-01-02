@@ -106,6 +106,23 @@ Segment `k` ends at ring `splits[k]` (the last segment at the last ring) and sta
 - Hover rays look through hedges, bushes and fences the board can cut at its current speed, so the board sinks into them and slices them instead of floating on top.
 - Bails use a Rapier ragdoll: 12 capsule bodies (pelvis, belly, chest, head, upper and lower arms and legs) joined with ball joints and limited hinges for elbows and knees. It flies off with the board's momentum, collides with the world but not with itself or the board, and the bones copy the bodies every frame. The bail ends once the body has come to rest (at least 2.2 s, at most 4 s).
 
+## Look
+| | Computer | Phone |
+|---|---|---|
+| Noise (hills, grass height, colour, gusts, clouds) | yes | yes |
+| Roughness maps on ground, roads, walls, roofs, leaves | yes, mirror the sky | yes, sun only; board and helmet mirror the sky |
+| Ambient occlusion | baked + screen space (N8AO) | baked |
+| HDR sky with moving clouds | yes | yes |
+| Soft shadows, wider further from what casts them | 16 + 4 samples | 5 + 3 samples |
+| Planar reflection in the lake | half size | 0.3 size; sky only when the frame rate drops |
+| Light through leaves, petals and blades | yes | yes |
+| Particles in the air, spray on water | 600 | 150 |
+| Light in the air | haze toward the sun + light shafts | haze toward the sun |
+| Motion blur (from about 30 km/h, off with reduced motion) | yes | no |
+| Colour grade (inside the tone mapping) | yes | yes |
+
+Phones have no post-processing: switching it on froze iOS for seconds.
+
 ## Performance
 - Every build is tested against `perf-budget.json` (`npm run test:perf`, Playwright; CI runs it before publishing and stops on a breach). The test builds three saved places (`tests/fixtures`: Berguvsgatan, Kläppen, Gamla stan) with fixed settings, counts draw calls and triangles from two fixed views, counts shadow casters and colliders, times 480 fixed physics steps on autopilot, and records the longest main-thread block while building. `tests/perf-baseline.json` is the state before optimising (2026-12-19).
 - Counts are exact and get about 10 % headroom; times depend on the machine (CI renders in software) and get about 3x. Lower a limit when an optimisation lands; raise one only on purpose and say why in the commit.

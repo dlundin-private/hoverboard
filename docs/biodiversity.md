@@ -4,6 +4,9 @@ Decided 2026-12-29: the theme of the game is biodiversity. The world is a monocu
 
 **The purpose is to bring nature into balance:** mowing takes away the uniformity, sowing adds the variety. The first playable version is the world "Gräsfältet" (key `falt`, code in `src/eco/`). The other worlds and the races are unchanged.
 
+## The landscape
+Hills, lake and grass come from seeded noise (`src/render/noise.js`). The seed is saved (`hk-falt-seed`, 1 by default) and stays with the landscape; "Börja om från gräs" draws a new one. All hollows below the lake's level hold water, about 3-8 % of the field and never at the start. The board rides on the surface. Nothing grows in the water, and plots that are mostly water do not count toward the balance.
+
 ## The loop
 1. **Load.** Nothing is chosen while riding. Stop, so the rider takes the board in the hand, and press E (or the button) to load a seed capsule under the board. Only then the choice of species comes up. Riding off closes it. On a phone the button "Välj frö" also works at speed while no capsule is loaded: the board brakes to a stop by itself and the choice opens. Braking to a standstill ends with stepping off the board (elsewhere it starts to back up); let go of the brake and press again to back up.
 2. **Mow and sow in one go.** The board always mows, exactly as wide as the board. With sowing on it also sows behind itself. E (or the button) turns sowing on and off; there is no mode to switch between. Seeds only take on mown ground. Small plants land in the strip; bushes and trees land beside it, so the track stays open.

@@ -4,6 +4,7 @@
 // so no image textures are needed.
 import * as THREE from 'three';
 import { tex } from './textures.js';
+import { AO_GLSL } from '../render/surface.js';
 
 const PITCH = Math.tan((32 * Math.PI) / 180);
 const OVER = 0.4; // eaves
@@ -143,7 +144,7 @@ export function buildHouses(houses, opts) {
 
 /** Material for the houses: wall color per vertex, windows per floor, dark edge on flat roofs. */
 export function facadeMaterial() {
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { tPanel: { value: tex('panel') }, tBrick: { value: tex('brick') }, tRender: { value: tex('render') }, tRoof: { value: tex('rooftile') }, tFlat: { value: tex('roofflat') } });
     sh.vertexShader = sh.vertexShader
@@ -151,14 +152,17 @@ export function facadeMaterial() {
       .replace('#include <project_vertex>', '#include <project_vertex>\nvB=aBase;vT=aTop;vK=aKind;vS=aSurf;vFW=(modelMatrix*vec4(transformed,1.0)).xyz;vFN=normalize(mat3(modelMatrix)*objectNormal);');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float vB;varying float vT;varying float vK;varying float vS;varying vec3 vFW;varying vec3 vFN;uniform sampler2D tPanel;uniform sampler2D tBrick;uniform sampler2D tRender;uniform sampler2D tRoof;uniform sampler2D tFlat;')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=hkR;').replace('#include <aomap_fragment>', AO_GLSL)
       .replace('#include <color_fragment>', `#include <color_fragment>
+float hkAO=1.0,hkR=0.8,hkSp=1.0;
 {
   // surface texture: panelling, brick or render on walls, tiles or tar paper on roofs
   {vec3 n=normalize(vFN);vec2 tg=normalize(vec2(-n.z,n.x)+vec2(1e-5));vec2 uw=vec2(dot(vFW.xz,tg),vFW.y);vec4 tx=vec4(0.5,0.0,0.0,1.0);
    if(vK<0.5){if(vS<0.5)tx=texture2D(tPanel,uw*0.5);else if(vS<1.5)tx=texture2D(tBrick,uw*0.5);else tx=texture2D(tRender,uw*0.33);}
    else if(vK<1.5){if(n.y>0.9)tx=texture2D(tFlat,vFW.xz*0.33);else tx=texture2D(tRoof,vec2(dot(vFW.xz,tg),vFW.y*1.2)*0.5);}
    else if(n.y<0.5&&vFW.y>vT)tx=texture2D(tBrick,uw*0.6);
-   diffuseColor.rgb*=tx.r*2.0;diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.6,0.58,0.54),tx.g);}
+   diffuseColor.rgb*=tx.r*2.0;diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.6,0.58,0.54),tx.g);hkR=tx.b;hkAO=tx.a;
+   if(vK<0.5)hkAO*=mix(0.5,1.0,smoothstep(0.0,1.6,vFW.y-vB-0.2))*mix(0.55,1.0,smoothstep(0.0,0.9,vT-vFW.y));}   // darker at the foot of the wall and under the eaves
   if(vK<0.5 && abs(vFN.y)<0.35){
     float h=vFW.y-vB-0.3;
     // flat roofs: darker parapet band at the top
@@ -174,7 +178,7 @@ export function facadeMaterial() {
       float bar=1.0-step(0.035,abs(cu));
       vec3 sky=mix(vec3(0.10,0.13,0.17),vec3(0.42,0.52,0.62),smoothstep(y0,y1,v)*0.8+0.1*sin(u*1.3));
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.93,0.92,0.88),frame);
-      diffuseColor.rgb=mix(diffuseColor.rgb,sky,glass*(1.0-bar*0.85));
+      diffuseColor.rgb=mix(diffuseColor.rgb,sky,glass*(1.0-bar*0.85));hkR=mix(hkR,0.06,glass*(1.0-bar));   // glass mirrors the sky
     }
     // plinth
     if(h<0.25) diffuseColor.rgb*=0.6;
